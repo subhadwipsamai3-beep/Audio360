@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://android.com"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:gravity="center"
+    android:padding="24dp"
+    android:background="#0F0F13">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="360° SPATIAL 8D"
+        android:textColor="#00E5FF"
+        android:textSize="26sp"
+        android:textStyle="bold"
+        android:layout_marginBottom="12dp"/>
+
+    <TextView
+        android:id="@+id/statusText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Select any MP3 / M4A / WAV song"
+        android:textColor="#CCCCCC"
+        android:textSize="16sp"
+        android:gravity="center"
+        android:layout_marginBottom="36dp"/>
+
+    <Button
+        android:id="@+id/btnSelect"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:text="1. Select Song (MP3 / WAV)"
+        android:layout_marginBottom="16dp"/>
+
+    <Button
+        android:id="@+id/btnPlayPause"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:text="2. Play / Pause 360°"
+        android:enabled="false"
+        android:layout_marginBottom="16dp"/>
+
+    <Button
+        android:id="@+id/btnDelete"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:text="3. Delete Temp Audio"
+        android:backgroundTint="#D32F2F"
+        android:textColor="#FFFFFF"
+        android:enabled="false"/>
+
+</LinearLayout>
