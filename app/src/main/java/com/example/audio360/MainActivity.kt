@@ -27,12 +27,7 @@ class MainActivity : AppCompatActivity() {
     private var mediaPlayer: MediaPlayer? = null
     private var tempDecodedWav: File? = null
     private var tempOutputWav: File? = null
-
-    companion object {
-        init {
-            System.loadLibrary("audio360")
-        }
-    }
+    private var isNativeLoaded = false
 
     external fun convertTo360(inputPath: String, outputPath: String): Boolean
 
@@ -51,7 +46,16 @@ class MainActivity : AppCompatActivity() {
         btnPlayPause = findViewById(R.id.btnPlayPause)
         btnDelete = findViewById(R.id.btnDelete)
 
+        try {
+            System.loadLibrary("audio360")
+            isNativeLoaded = true
+        } catch (e: Throwable) {
+            statusText.text = "Engine Load Error:\n${e.message}"
+            btnSelect.isEnabled = false
+        }
+
         btnSelect.setOnClickListener {
+            if (!isNativeLoaded) return@setOnClickListener
             cleanUpTempFiles()
             pickAudioLauncher.launch("audio/*")
         }
@@ -164,7 +168,6 @@ class MainActivity : AppCompatActivity() {
                     outBuf.clear()
 
                     if (channels == 1) {
-                        // Mono গান হলে Stereo বানানো হচ্ছে যাতে C++ ঠিকমতো কাজ করে
                         val monoShorts = ShortArray(chunk.size / 2)
                         ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(monoShorts)
                         val stereoBytes = ByteBuffer.allocate(monoShorts.size * 4).order(ByteOrder.LITTLE_ENDIAN)
