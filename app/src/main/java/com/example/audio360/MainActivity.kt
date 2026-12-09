@@ -1,253 +1,162 @@
 package com.example.audio360
 
-import android.media.MediaCodec
-import android.media.MediaExtractor
-import android.media.MediaFormat
-import android.media.MediaPlayer
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.media.*
 import android.net.Uri
 import android.os.Bundle
-import android.widget.Button
-import android.widget.TextView
-import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.FileOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import android.view.Gravity
+import android.widget.*
+import java.io.*
+import java.nio.*
 
-class MainActivity : AppCompatActivity() {
-
+class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var btnSelect: Button
     private lateinit var btnPlayPause: Button
     private lateinit var btnDelete: Button
-
     private var mediaPlayer: MediaPlayer? = null
-    private var tempDecodedWav: File? = null
-    private var tempOutputWav: File? = null
-    private var isNativeLoaded = false
+    private var tempIn: File? = null
+    private var tempOut: File? = null
+    private var isLoaded = false
 
     external fun convertTo360(inputPath: String, outputPath: String): Boolean
 
-    private val pickAudioLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) {
-            processAudio(uri)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#0F0F13"))
+            setPadding(60, 60, 60, 60)
+        }
+        val title = TextView(this).apply {
+            text = "360 SPATIAL 8D"
+            textSize = 26f
+            setTextColor(Color.parseColor("#00E5FF"))
+            gravity = Gravity.CENTER
+        }
+        statusText = TextView(this).apply {
+            text = "Select any MP3 / M4A / WAV song"
+            textSize = 16f
+            setTextColor(Color.LTGRAY)
+            gravity = Gravity.CENTER
+            setPadding(0, 30, 0, 70)
+        }
+        btnSelect = Button(this).apply {
+            text = "1. Select Song"
+            setBackgroundColor(Color.parseColor("#00E5FF"))
+            setTextColor(Color.BLACK)
+        }
+        btnPlayPause = Button(this).apply { text = "2. Play / Pause"; isEnabled = false }
+        btnDelete = Button(this).apply {
+            text = "3. Delete Temp"
+            setBackgroundColor(Color.parseColor("#D32F2F"))
+            setTextColor(Color.WHITE)
+            isEnabled = false
+        }
+        layout.addView(title); layout.addView(statusText)
+        layout.addView(btnSelect); layout.addView(btnPlayPause); layout.addView(btnDelete)
+        setContentView(layout)
+
+        try { System.loadLibrary("audio360"); isLoaded = true }
+        catch (e: Throwable) { statusText.text = "Error: ${e.message}"; btnSelect.isEnabled = false }
+
+        btnSelect.setOnClickListener {
+            if (!isLoaded) return@setOnClickListener
+            cleanUp()
+            startActivityForResult(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).apply { type = "audio/*" }, "Select"), 101)
+        }
+        btnPlayPause.setOnClickListener {
+            mediaPlayer?.let { p ->
+                if (p.isPlaying) { p.pause(); btnPlayPause.text = "Play 360" }
+                else { p.start(); btnPlayPause.text = "Pause 360" }
+            }
+        }
+        btnDelete.setOnClickListener {
+            cleanUp(); statusText.text = "Deleted!"; Toast.makeText(this, "Deleted!", Toast.LENGTH_SHORT).show()
         }
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
-
-        statusText = findViewById(R.id.statusText)
-        btnSelect = findViewById(R.id.btnSelect)
-        btnPlayPause = findViewById(R.id.btnPlayPause)
-        btnDelete = findViewById(R.id.btnDelete)
-
-        try {
-            System.loadLibrary("audio360")
-            isNativeLoaded = true
-        } catch (e: Throwable) {
-            statusText.text = "Engine Load Error:\n${e.message}"
-            btnSelect.isEnabled = false
-        }
-
-        btnSelect.setOnClickListener {
-            if (!isNativeLoaded) return@setOnClickListener
-            cleanUpTempFiles()
-            pickAudioLauncher.launch("audio/*")
-        }
-
-        btnPlayPause.setOnClickListener {
-            mediaPlayer?.let { player ->
-                if (player.isPlaying) {
-                    player.pause()
-                    btnPlayPause.text = "Play 360°"
-                } else {
-                    player.start()
-                    btnPlayPause.text = "Pause 360°"
-                }
-            }
-        }
-
-        btnDelete.setOnClickListener {
-            cleanUpTempFiles()
-            statusText.text = "Audio deleted from cache!"
-            Toast.makeText(this, "Deleted!", Toast.LENGTH_SHORT).show()
-        }
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        super.onActivityResult(req, res, data)
+        if (req == 101 && res == RESULT_OK) data?.data?.let { processAudio(it) }
     }
 
     private fun processAudio(uri: Uri) {
-        statusText.text = "Decoding & Applying 360° C++ Engine...\nPlease wait!"
+        statusText.text = "Converting to 360... Wait!"
         btnSelect.isEnabled = false
-
-        tempDecodedWav = File(cacheDir, "decoded_in.wav")
-        tempOutputWav = File(cacheDir, "final_360.wav")
-
+        tempIn = File(cacheDir, "in.wav"); tempOut = File(cacheDir, "out.wav")
         Thread {
-            val decodedOk = decodeAnyAudioToStereoWav(uri, tempDecodedWav!!)
-            val convertedOk = if (decodedOk) {
-                convertTo360(tempDecodedWav!!.absolutePath, tempOutputWav!!.absolutePath)
-            } else false
-
-            tempDecodedWav?.delete()
-
+            val ok = decodeToWav(uri, tempIn!!) && convertTo360(tempIn!!.absolutePath, tempOut!!.absolutePath)
+            tempIn?.delete()
             runOnUiThread {
                 btnSelect.isEnabled = true
-                if (convertedOk) {
-                    statusText.text = "360° Ready! Put on your headphones 🎧"
-                    setupPlayer()
-                    btnPlayPause.isEnabled = true
-                    btnDelete.isEnabled = true
-                } else {
-                    statusText.text = "Failed to process this audio file."
-                    cleanUpTempFiles()
-                }
+                if (ok) {
+                    statusText.text = "360 Ready! Put on headphones"
+                    mediaPlayer?.release()
+                    mediaPlayer = MediaPlayer().apply { setDataSource(tempOut!!.absolutePath); prepare() }
+                    btnPlayPause.isEnabled = true; btnDelete.isEnabled = true
+                } else { statusText.text = "Failed to process!"; cleanUp() }
             }
         }.start()
     }
 
-    private fun decodeAnyAudioToStereoWav(uri: Uri, outWavFile: File): Boolean {
-        return try {
-            val extractor = MediaExtractor()
-            extractor.setDataSource(this, uri, null)
-
-            var trackIndex = -1
-            var format: MediaFormat? = null
-            for (i in 0 until extractor.trackCount) {
-                val f = extractor.getTrackFormat(i)
-                val mime = f.getString(MediaFormat.KEY_MIME) ?: ""
-                if (mime.startsWith("audio/")) {
-                    trackIndex = i
-                    format = f
-                    break
+    private fun decodeToWav(uri: Uri, outFile: File): Boolean = try {
+        val ex = MediaExtractor().apply { setDataSource(this@MainActivity, uri, null) }
+        var idx = -1; var fmt: MediaFormat? = null
+        for (i in 0 until ex.trackCount) {
+            val f = ex.getTrackFormat(i)
+            if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) { idx = i; fmt = f; break }
+        }
+        ex.selectTrack(idx)
+        var rate = fmt!!.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+        var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).apply { configure(fmt, null, null, 0); start() }
+        val pcm = ByteArrayOutputStream(); val info = MediaCodec.BufferInfo(); var eos = false
+        while (true) {
+            if (!eos) {
+                val i = codec.dequeueInputBuffer(10000)
+                if (i >= 0) {
+                    val sz = ex.readSampleData(codec.getInputBuffer(i)!!, 0)
+                    if (sz < 0) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); eos = true }
+                    else { codec.queueInputBuffer(i, 0, sz, ex.sampleTime, 0); ex.advance() }
                 }
             }
-            if (trackIndex < 0 || format == null) return false
-
-            extractor.selectTrack(trackIndex)
-            val mime = format.getString(MediaFormat.KEY_MIME)!!
-            var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-
-            val codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(format, null, null, 0)
-            codec.start()
-
-            val pcmStream = ByteArrayOutputStream()
-            val bufferInfo = MediaCodec.BufferInfo()
-            var isEOS = false
-
-            while (true) {
-                if (!isEOS) {
-                    val inIndex = codec.dequeueInputBuffer(10000)
-                    if (inIndex >= 0) {
-                        val inBuf = codec.getInputBuffer(inIndex)!!
-                        val sampleSize = extractor.readSampleData(inBuf, 0)
-                        if (sampleSize < 0) {
-                            codec.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            isEOS = true
-                        } else {
-                            codec.queueInputBuffer(inIndex, 0, sampleSize, extractor.sampleTime, 0)
-                            extractor.advance()
-                        }
-                    }
-                }
-
-                val outIndex = codec.dequeueOutputBuffer(bufferInfo, 10000)
-                if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    val newFormat = codec.outputFormat
-                    sampleRate = newFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                    channels = newFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                } else if (outIndex >= 0) {
-                    val outBuf = codec.getOutputBuffer(outIndex)!!
-                    val chunk = ByteArray(bufferInfo.size)
-                    outBuf.get(chunk)
-                    outBuf.clear()
-
-                    if (channels == 1) {
-                        val monoShorts = ShortArray(chunk.size / 2)
-                        ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(monoShorts)
-                        val stereoBytes = ByteBuffer.allocate(monoShorts.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-                        for (s in monoShorts) {
-                            stereoBytes.putShort(s)
-                            stereoBytes.putShort(s)
-                        }
-                        pcmStream.write(stereoBytes.array())
-                    } else {
-                        pcmStream.write(chunk)
-                    }
-
-                    codec.releaseOutputBuffer(outIndex, false)
-                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
-                }
+            val o = codec.dequeueOutputBuffer(info, 10000)
+            if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                rate = codec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                ch = codec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            } else if (o >= 0) {
+                val buf = codec.getOutputBuffer(o)!!; val chunk = ByteArray(info.size); buf.get(chunk); buf.clear()
+                if (ch == 1) {
+                    val m = ShortArray(chunk.size / 2); ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(m)
+                    val s = ByteBuffer.allocate(m.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+                    for (x in m) { s.putShort(x); s.putShort(x) }
+                    pcm.write(s.array())
+                } else pcm.write(chunk)
+                codec.releaseOutputBuffer(o, false)
+                if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
             }
-
-            codec.stop()
-            codec.release()
-            extractor.release()
-
-            val pcmBytes = pcmStream.toByteArray()
-            writeWavFile(outWavFile, pcmBytes, sampleRate, 2)
-            true
-        } catch (e: Exception) {
-            e.printStackTrace()
-            false
         }
-    }
-
-    private fun writeWavFile(file: File, pcmData: ByteArray, sampleRate: Int, channels: Int) {
-        val byteRate = sampleRate * channels * 2
-        val totalDataLen = pcmData.size + 36
-        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-
-        header.put("RIFF".toByteArray())
-        header.putInt(totalDataLen)
-        header.put("WAVE".toByteArray())
-        header.put("fmt ".toByteArray())
-        header.putInt(16)
-        header.putShort(1)
-        header.putShort(channels.toShort())
-        header.putInt(sampleRate)
-        header.putInt(byteRate)
-        header.putShort((channels * 2).toShort())
-        header.putShort(16)
-        header.put("data".toByteArray())
-        header.putInt(pcmData.size)
-
-        FileOutputStream(file).use { out ->
-            out.write(header.array())
-            out.write(pcmData)
+        codec.stop(); codec.release(); ex.release()
+        val data = pcm.toByteArray()
+        val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()); putInt(data.size + 36); put("WAVEfmt ".toByteArray()); putInt(16)
+            putShort(1); putShort(2); putInt(rate); putInt(rate * 4); putShort(4); putShort(16)
+            put("data".toByteArray()); putInt(data.size)
         }
+        FileOutputStream(outFile).use { it.write(h.array()); it.write(data) }
+        true
+    } catch (e: Exception) { false }
+
+    private fun cleanUp() {
+        mediaPlayer?.stop(); mediaPlayer?.release(); mediaPlayer = null
+        tempIn?.delete(); tempOut?.delete(); tempIn = null; tempOut = null
+        btnPlayPause.isEnabled = false; btnPlayPause.text = "2. Play / Pause"; btnDelete.isEnabled = false
     }
 
-    private fun setupPlayer() {
-        mediaPlayer?.release()
-        mediaPlayer = MediaPlayer().apply {
-            setDataSource(tempOutputWav!!.absolutePath)
-            prepare()
-        }
-    }
-
-    private fun cleanUpTempFiles() {
-        mediaPlayer?.stop()
-        mediaPlayer?.release()
-        mediaPlayer = null
-
-        tempDecodedWav?.delete()
-        tempOutputWav?.delete()
-        tempDecodedWav = null
-        tempOutputWav = null
-
-        btnPlayPause.isEnabled = false
-        btnPlayPause.text = "2. Play / Pause 360°"
-        btnDelete.isEnabled = false
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        cleanUpTempFiles()
-    }
+    override fun onDestroy() { super.onDestroy(); cleanUp() }
 }
