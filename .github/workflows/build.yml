@@ -22,8 +22,8 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Install NDK and CMake
-        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;25.1.8937393" "cmake;3.22.1"
+      - name: Install NDK 27 and CMake
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;27.0.12077973" "cmake;3.22.1"
 
       - name: Build Debug APK
         run: gradle assembleDebug
