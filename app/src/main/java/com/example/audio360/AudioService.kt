@@ -3,14 +3,17 @@ package com.example.audio360
 import android.app.*
 import android.content.*
 import android.content.pm.ServiceInfo
-import android.graphics.*
-import android.media.*
-import android.media.session.*
+import android.graphics.BitmapFactory
 import android.os.*
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
+import androidx.core.app.NotificationCompat
+import androidx.media.app.NotificationCompat.MediaStyle
 
 class AudioService : Service() {
     companion object {
-        var session: MediaSession? = null
+        var session: MediaSessionCompat? = null
         var onToggleAction: (() -> Unit)? = null
         var onStopAction: (() -> Unit)? = null
 
@@ -38,8 +41,8 @@ class AudioService : Service() {
         }
 
         if (session == null) {
-            session = MediaSession(this, "Audio360Live").apply {
-                setCallback(object : MediaSession.Callback() {
+            session = MediaSessionCompat(this, "Audio360Live").apply {
+                setCallback(object : MediaSessionCompat.Callback() {
                     override fun onPlay() { onToggleAction?.invoke() }
                     override fun onPause() { onToggleAction?.invoke() }
                     override fun onStop() { onStopAction?.invoke() }
@@ -49,33 +52,35 @@ class AudioService : Service() {
         }
 
         val art = BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
-        session?.setMetadata(MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, "360° Spatial 8D")
-            .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
-            .putLong(MediaMetadata.METADATA_KEY_DURATION, dur).build())
+        session?.setMetadata(MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "360° Spatial 8D")
+            .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
+            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, dur).build())
 
-        val st = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
-        session?.setPlaybackState(PlaybackState.Builder()
-            .setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
+        val st = if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
+        session?.setPlaybackState(PlaybackStateCompat.Builder()
+            .setActions(PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_STOP)
             .setState(st, pos, 1f).build())
 
         val togglePi = PendingIntent.getService(this, 1, Intent(this, AudioService::class.java).apply { action = "ACTION_TOGGLE" }, PendingIntent.FLAG_IMMUTABLE)
         val openPi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val iconRes = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
 
-        val nb = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, "audio360_live") else Notification.Builder(this)
-        nb.setSmallIcon(R.mipmap.ic_launcher)
+        val notif = NotificationCompat.Builder(this, "audio360_live")
+            .setSmallIcon(R.mipmap.ic_launcher)
             .setLargeIcon(art)
             .setContentTitle(title)
             .setContentText("360° Spatial 8D Audio")
             .setContentIntent(openPi)
-            .addAction(Notification.Action.Builder(iconRes, if (playing) "Pause" else "Play", togglePi).build())
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .addAction(iconRes, if (playing) "Pause" else "Play", togglePi)
             .setOngoing(playing)
-            .setStyle(Notification.MediaStyle().setMediaSession(session!!.sessionToken).setShowActionsInCompactView(0))
+            .setStyle(MediaStyle().setMediaSession(session!!.sessionToken).setShowActionsInCompactView(0))
+            .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(808, nb.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        else startForeground(808, nb.build())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(808, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        else startForeground(808, notif)
         return START_NOT_STICKY
     }
 
