@@ -47,7 +47,7 @@ class MainActivity : Activity() {
         val root = object : LinearLayout(this) {
             val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f }
             override fun onDraw(c: Canvas) { super.onDraw(c); for (r in 1..4) { bp.color = Color.argb(28 - r * 5, 56, 189, 248); c.drawCircle(width / 2f, height * 0.46f, r * 145f, bp) } }
-        }.apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setBackgroundColor(Color.parseColor("#0B0E1A")); setWillNotDraw(false); setPadding(52, 48, 52, 36) }
+        }.apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setBackgroundColor(Color.parseColor("#0B0E1A")); fitsSystemWindows=true;setWillNotDraw(false); setPadding(52, 48, 52, 36) }
 
         val logo = object : View(this) {
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
