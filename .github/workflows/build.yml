@@ -24,6 +24,7 @@ jobs:
 
       - name: Generate Neon App Icon PNG
         run: |
+          pip install pillow
           python3 -c '
           import os
           from PIL import Image, ImageDraw
