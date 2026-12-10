@@ -9,6 +9,7 @@ import java.io.*
 
 object IslandHelper {
     private var focusReq: AudioFocusRequest? = null
+    private var lastRequestTime = 0L
 
     fun getSongName(ctx: Context, uri: Uri): String {
         var name = "Spatial_8D_Audio"
@@ -41,11 +42,13 @@ object IslandHelper {
         }
     }
 
-    fun requestFocus(ctx: Context, onLoss: () -> Unit): Boolean {
+    fun requestFocus(ctx: Context, onExternalPause: () -> Unit): Boolean {
+        lastRequestTime = SystemClock.elapsedRealtime()
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val listener = AudioManager.OnAudioFocusChangeListener { change ->
+            if (SystemClock.elapsedRealtime() - lastRequestTime < 600L) return@OnAudioFocusChangeListener
             if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                onLoss()
+                onExternalPause()
             }
         }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
