@@ -115,7 +115,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun toWav(u: Uri, out: File): Boolean = try {
+    private fun toWav(u: Uri, out: File): Boolean { return try {
         val ex = MediaExtractor().apply { setDataSource(this@MainActivity, u, null) }
         var idx = -1; var fmt: MediaFormat? = null
         for (i in 0 until ex.trackCount) { val f = ex.getTrackFormat(i); if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) { idx = i; fmt = f; break } }
@@ -135,7 +135,7 @@ class MainActivity : Activity() {
         cd.stop(); cd.release(); ex.release(); if (cancel) return false
         val dt = pcm.toByteArray(); val hd = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply { put("RIFF".toByteArray()); putInt(dt.size + 36); put("WAVEfmt ".toByteArray()); putInt(16); putShort(1); putShort(2); putInt(rt); putInt(rt * 4); putShort(4); putShort(16); put("data".toByteArray()); putInt(dt.size) }
         FileOutputStream(out).use { it.write(hd.array()); it.write(dt) }; true
-    } catch (e: Exception) { false }
+    } catch (e: Exception) { false }}
 
     private fun fmt(ms: Int): String = String.format("%02d:%02d", (ms / 1000) / 60, (ms / 1000) % 60)
     private fun clean() { hnd.removeCallbacks(tick); mp?.stop(); mp?.release(); mp = null; fIn?.delete(); fOut?.delete(); fIn = null; fOut = null; sb.progress = 0; sb.isEnabled = false; tvCur.text = "00:00"; tvTot.text = "00:00"; bPlay.act = false; bPlay.isEnabled = false; bPlay.alpha = 0.42f; bPlay.invalidate(); bDel.isEnabled = false; bDel.alpha = 0.42f }
