@@ -1,8 +1,10 @@
 package com.example.audio360
 
+import android.Manifest
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.*
+import android.content.pm.PackageManager
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.media.*
@@ -38,9 +40,13 @@ class MainActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         cacheDir.listFiles()?.forEach { it.delete() }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 202)
+        }
+
         val root = object : LinearLayout(this) {
             val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f }
-            override fun onDraw(c: Canvas) { super.onDraw(c); for (r in 1..4) { bp.color = Color.argb(28 - r * 5, 56, 189, 248); c.drawCircle(width / 2f, height * 0.44f, r * 145f, bp) } }
+            override fun onDraw(c: Canvas) { super.onDraw(c); for (r in 1..4) { bp.color = Color.argb(28 - r * 5, 56, 189, 248); c.drawCircle(width / 2f, height * 0.46f, r * 145f, bp) } }
         }.apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setBackgroundColor(Color.parseColor("#0B0E1A")); setWillNotDraw(false); setPadding(52, 48, 52, 36) }
 
         val logo = object : View(this) {
@@ -55,16 +61,21 @@ class MainActivity : Activity() {
         }.apply { layoutParams = LinearLayout.LayoutParams(320, 115) }
 
         val t1 = TextView(this).apply { text = "8D AUDIO CONVERTER"; textSize = 22f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE); gravity = Gravity.CENTER }
-        val t2 = TextView(this).apply { text = "SPATIAL AUDIO PROCESSOR"; textSize = 11f; letterSpacing = 0.12f; setTextColor(Color.parseColor("#94A3B8")); gravity = Gravity.CENTER; setPadding(0, 4, 0, 38) }
+        val t2 = TextView(this).apply { text = "SPATIAL AUDIO PROCESSOR"; textSize = 11f; letterSpacing = 0.12f; setTextColor(Color.parseColor("#94A3B8")); gravity = Gravity.CENTER }
+
+        // ওপরের ফাঁকা জায়গা (বাটনগুলোকে ঠিক মাঝখানে নামানোর জন্য)
+        val topSpace = Space(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
 
         bConv = GlowBtn(this, "Convert Audio", "#BE185D", "#F43F5E", 1)
         bStop = GlowBtn(this, "Stop Converting", "#1D4ED8", "#60A5FA", 2).apply { isEnabled = false; alpha = 0.42f }
         bDel = GlowBtn(this, "Delete Temp", "#991B1B", "#F87171", 3).apply { isEnabled = false; alpha = 0.42f }
 
-        tvSt = TextView(this).apply { text = "●  Status: Idle"; textSize = 14.5f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#E2E8F0")); gravity = Gravity.CENTER; setPadding(0, 18, 0, 2) }
-        tvSub = TextView(this).apply { text = "Ready to process spatial 8D audio"; textSize = 11.5f; setTextColor(Color.parseColor("#64748B")); gravity = Gravity.CENTER; setPadding(0, 0, 0, 18) }
+        tvSt = TextView(this).apply { text = "●  Status: Idle"; textSize = 14.5f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#E2E8F0")); gravity = Gravity.CENTER; setPadding(0, 14, 0, 2) }
+        tvSub = TextView(this).apply { text = "Ready to process spatial 8D audio"; textSize = 11.5f; setTextColor(Color.parseColor("#64748B")); gravity = Gravity.CENTER }
 
-        // স্কেচ অনুযায়ী কন্ট্রোলারের ঠিক ওপরে বামদিকে স্লাইডিং গানের নাম + ডানদিকে গোল Download বাটন
+        // নিচের ফাঁকা জায়গা (কন্ট্রোলারকে একদম ফোনের নিচে নামানোর জন্য)
+        val botSpace = Space(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
+
         val midRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(10, 0, 6, 18) }
         tvSong = TextView(this).apply {
             text = "No song selected"; textSize = 14f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#38BDF8"))
@@ -86,19 +97,16 @@ class MainActivity : Activity() {
         bMute = MiniBtn(this, 3, "#1E293B", "#475569", 100, 96)
         bar.addView(bRep); bar.addView(bPlay); bar.addView(sBox); bar.addView(bMute)
 
-        root.addView(logo); root.addView(t1); root.addView(t2); root.addView(bConv); root.addView(bStop); root.addView(bDel); root.addView(tvSt); root.addView(tvSub); root.addView(midRow); root.addView(bar)
+        root.addView(logo); root.addView(t1); root.addView(t2); root.addView(topSpace)
+        root.addView(bConv); root.addView(bStop); root.addView(bDel); root.addView(tvSt); root.addView(tvSub)
+        root.addView(botSpace); root.addView(midRow); root.addView(bar)
         setContentView(root)
 
         try { System.loadLibrary("audio360"); loaded = true } catch (e: Throwable) { tvSt.text = "●  Error"; tvSub.text = "${e.message}"; bConv.isEnabled = false }
         bConv.setOnClickListener { if (loaded) { clean(); startActivityForResult(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).apply { type = "audio/*" }, "Select"), 101) } }
         bStop.setOnClickListener { cancel = true; requestStop(); tvSt.text = "●  Stopping..."; bStop.isEnabled = false; bStop.alpha = 0.42f }
         bDel.setOnClickListener { clean(); tvSt.text = "●  Status: Idle"; tvSub.text = "Temp deleted"; Toast.makeText(this, "Deleted!", Toast.LENGTH_SHORT).show() }
-        bDwn.setOnClickListener {
-            fOut?.let { file ->
-                val ok = IslandHelper.saveToDownloads(this, file, songTitle)
-                Toast.makeText(this, if (ok) "Saved to Downloads!" else "Save failed!", Toast.LENGTH_SHORT).show()
-            }
-        }
+        bDwn.setOnClickListener { fOut?.let { file -> val ok = IslandHelper.saveToDownloads(this, file, songTitle); Toast.makeText(this, if (ok) "Saved to Downloads!" else "Save failed!", Toast.LENGTH_SHORT).show() } }
         bPlay.setOnClickListener { togglePlay() }
         bRep.setOnClickListener { rep = !rep; mp?.isLooping = rep; bRep.act = rep; bRep.invalidate(); Toast.makeText(this, if (rep) "Repeat: ON" else "One Time", Toast.LENGTH_SHORT).show() }
         bMute.setOnClickListener { mute = !mute; val v = if (mute) 0f else 1f; mp?.setVolume(v, v); bMute.act = mute; bMute.invalidate() }
@@ -108,7 +116,7 @@ class MainActivity : Activity() {
             override fun onStopTrackingTouch(s: SeekBar?) {}
         })
     }
-       private fun togglePlay() {
+    private fun togglePlay() {
         mp?.let {
             if (it.isPlaying) {
                 it.pause(); bPlay.act = false
@@ -237,4 +245,3 @@ class MainActivity : Activity() {
         }
     }
 }
- 
