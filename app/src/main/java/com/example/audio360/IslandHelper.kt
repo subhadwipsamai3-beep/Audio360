@@ -1,16 +1,14 @@
 package com.example.audio360
 
-import android.app.*
 import android.content.*
 import android.media.*
-import android.media.session.*
 import android.net.Uri
 import android.os.*
 import android.provider.*
 import java.io.*
 
 object IslandHelper {
-    private var mediaSession: MediaSession? = null
+    private var focusReq: AudioFocusRequest? = null
 
     fun getSongName(ctx: Context, uri: Uri): String {
         var name = "Spatial_8D_Audio"
@@ -43,32 +41,30 @@ object IslandHelper {
         }
     }
 
-    fun updateOriginIsland(ctx: Context, title: String, playing: Boolean, dur: Long, pos: Long, onToggle: () -> Unit) {
-        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(NotificationChannel("audio360_ch", "8D Playback", NotificationManager.IMPORTANCE_LOW))
-        }
-        if (mediaSession == null) {
-            mediaSession = MediaSession(ctx, "Audio360Session").apply {
-                setCallback(object : MediaSession.Callback() {
-                    override fun onPlay() { onToggle() }
-                    override fun onPause() { onToggle() }
-                })
-                isActive = true
+    fun requestFocus(ctx: Context, onLoss: () -> Unit): Boolean {
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val listener = AudioManager.OnAudioFocusChangeListener { change ->
+            if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                onLoss()
             }
         }
-        mediaSession?.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title).putString(MediaMetadata.METADATA_KEY_ARTIST, "360° Spatial 8D").putLong(MediaMetadata.METADATA_KEY_DURATION, dur).build())
-        val state = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
-        mediaSession?.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE).setState(state, pos, 1f).build())
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setOnAudioFocusChangeListener(listener).build()
+            am.requestAudioFocus(focusReq!!) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } else {
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+    }
 
-        val nb = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(ctx, "audio360_ch") else Notification.Builder(ctx)
-        nb.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title).setContentText("360° Spatial 8D Audio").setOngoing(playing)
-            .setStyle(Notification.MediaStyle().setMediaSession(mediaSession!!.sessionToken))
-        nm.notify(808, nb.build())
+    fun updateOriginIsland(ctx: Context, title: String, playing: Boolean, dur: Long, pos: Long, onToggle: () -> Unit, onStop: () -> Unit) {
+        AudioService.onToggleAction = onToggle
+        AudioService.onStopAction = onStop
+        AudioService.startOrUpdate(ctx, title, playing, dur, pos)
     }
 
     fun clearIsland(ctx: Context) {
-        (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(808)
-        mediaSession?.release(); mediaSession = null
+        AudioService.stopService(ctx)
     }
 }
