@@ -134,7 +134,13 @@ class MainActivity : Activity() {
             }
         }
         cd.stop(); cd.release(); ex.release(); if (cancel) return false
-        val dt = pcm.toByteArray(); val hd = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply { put("RIFF".toByteArray()); putInt(dt.size + 36); put("WAVEfmt ".toByteArray()); putInt(16); putShort(1); putShort(2); putInt(rt); putInt(rt * 4); putShort(4); putShort(16); put("data".toByteArray()); putInt(dt.size) }
+        val dt = pcm.toByteArray()
+        val hd = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()); putInt(dt.size + 36); put("WAVEfmt ".toByteArray()); putInt(16)
+            putShort(1); putShort(2); putInt(rt); putInt(rt * 4); putShort(4); putShort(16)
+            put("data".toByteArray()); putInt(dt.size)
+        }
+
         FileOutputStream(out).use { it.write(hd.array()); it.write(dt) }; true
     } catch (e: Exception) { false }}
 
