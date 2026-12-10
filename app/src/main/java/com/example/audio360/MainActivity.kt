@@ -108,15 +108,25 @@ class MainActivity : Activity() {
             override fun onStopTrackingTouch(s: SeekBar?) {}
         })
     }
-    private fun togglePlay() {
+       private fun togglePlay() {
         mp?.let {
-            if (it.isPlaying) { it.pause(); bPlay.act = false } else { it.start(); bPlay.act = true; hnd.post(tick) }
+            if (it.isPlaying) {
+                it.pause(); bPlay.act = false
+            } else {
+                IslandHelper.requestFocus(this) { runOnUiThread { if (mp?.isPlaying == true) togglePlay() } }
+                it.start(); bPlay.act = true; hnd.post(tick)
+            }
             bPlay.invalidate(); syncIsland()
         }
     }
 
     private fun syncIsland() {
-        mp?.let { IslandHelper.updateOriginIsland(this, songTitle, it.isPlaying, it.duration.toLong(), it.currentPosition.toLong()) { runOnUiThread { togglePlay() } } }
+        mp?.let {
+            IslandHelper.updateOriginIsland(this, songTitle, it.isPlaying, it.duration.toLong(), it.currentPosition.toLong(),
+                { runOnUiThread { togglePlay() } },
+                { runOnUiThread { clean() } }
+            )
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -227,3 +237,4 @@ class MainActivity : Activity() {
         }
     }
 }
+ 
