@@ -145,18 +145,33 @@ class MainActivity : Activity() {
     } catch (e: Exception) { false }}
 
     private fun fmt(ms: Int): String = String.format("%02d:%02d", (ms / 1000) / 60, (ms / 1000) % 60)
-       private fun clean() {
+          private fun clean() {
         hnd.removeCallbacks(tick)
-        mp?.stop(); mp?.release(); mp = null
-        fIn?.delete(); fOut?.delete(); fIn = null; fOut = null
-        sb.progress = 0; sb.isEnabled = false
-        tvCur.text = "00:00"; tvTot.text = "00:00"
-        bPlay.act = false; bPlay.isEnabled = false; bPlay.alpha = 0.42f; bPlay.invalidate()
-        bDel.isEnabled = false; bDel.alpha = 0.42f
+        mp?.stop()
+        mp?.release()
+        mp = null
+        fIn?.delete()
+        fOut?.delete()
+        fIn = null
+        fOut = null
+        sb.progress = 0
+        sb.isEnabled = false
+        tvCur.text = "00:00"
+        tvTot.text = "00:00"
+        bPlay.act = false
+        bPlay.isEnabled = false
+        bPlay.alpha = 0.42f
+        bPlay.invalidate()
+        bDel.isEnabled = false
+        bDel.alpha = 0.42f
     }
 
-    override fun onDestroy() { super.onDestroy(); clean(); cacheDir.listFiles()?.forEach{it.delete() }
-
+    override fun onDestroy() {
+        super.onDestroy()
+        clean()
+        cacheDir.listFiles()?.forEach { it.delete() }
+    }
+ 
     class GlowBtn(c: Context, val lbl: String, fHex: String, sHex: String, val ic: Int) : View(c) {
         val fc = Color.parseColor(fHex); val sc = Color.parseColor(sHex); val p = Paint(Paint.ANTI_ALIAS_FLAG)
         val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 44f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
