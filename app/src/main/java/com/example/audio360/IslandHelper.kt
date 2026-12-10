@@ -2,7 +2,6 @@ package com.example.audio360
 
 import android.app.*
 import android.content.*
-import android.graphics.BitmapFactory
 import android.media.*
 import android.media.session.*
 import android.net.Uri
@@ -22,23 +21,27 @@ object IslandHelper {
         return name
     }
 
-    fun saveToDownloads(ctx: Context, wav: File, title: String): Boolean = try {
-        val fName = "${title}_360_8D.wav"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val cv = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, fName)
-                put(MediaStore.Downloads.MIME_TYPE, "audio/wav")
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+    fun saveToDownloads(ctx: Context, wav: File, title: String): Boolean {
+        return try {
+            val fName = "${title}_360_8D.wav"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val cv = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fName)
+                    put(MediaStore.Downloads.MIME_TYPE, "audio/wav")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val u = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: return false
+                ctx.contentResolver.openOutputStream(u)?.use { out -> FileInputStream(wav).use { it.copyTo(out) } }
+                true
+            } else {
+                val dest = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), fName)
+                FileInputStream(wav).use { i -> FileOutputStream(dest).use { o -> i.copyTo(o) } }
+                true
             }
-            val u = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: return false
-            ctx.contentResolver.openOutputStream(u)?.use { out -> FileInputStream(wav).use { it.copyTo(out) } }
-            true
-        } else {
-            val dest = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), fName)
-            FileInputStream(wav).use { i -> FileOutputStream(dest).use { o -> i.copyTo(o) } }
-            true
+        } catch (e: Exception) {
+            false
         }
-    } catch (e: Exception) { false }
+    }
 
     fun updateOriginIsland(ctx: Context, title: String, playing: Boolean, dur: Long, pos: Long, onToggle: () -> Unit) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
