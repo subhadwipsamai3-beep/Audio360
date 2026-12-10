@@ -36,6 +36,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        cacheDir.listFiles()?.forEach { it.delete() }
         val root = object : LinearLayout(this) {
             val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f }
             override fun onDraw(c: Canvas) { super.onDraw(c); for (r in 1..4) { bp.color = Color.argb(28 - r * 5, 56, 189, 248); c.drawCircle(width / 2f, height * 0.44f, r * 145f, bp) } }
@@ -139,7 +140,7 @@ class MainActivity : Activity() {
 
     private fun fmt(ms: Int): String = String.format("%02d:%02d", (ms / 1000) / 60, (ms / 1000) % 60)
     private fun clean() { hnd.removeCallbacks(tick); mp?.stop(); mp?.release(); mp = null; fIn?.delete(); fOut?.delete(); fIn = null; fOut = null; sb.progress = 0; sb.isEnabled = false; tvCur.text = "00:00"; tvTot.text = "00:00"; bPlay.act = false; bPlay.isEnabled = false; bPlay.alpha = 0.42f; bPlay.invalidate(); bDel.isEnabled = false; bDel.alpha = 0.42f }
-    override fun onDestroy() { super.onDestroy(); clean() }
+    override fun onDestroy() { super.onDestroy(); clean(); cacheDir.listFiles()?.forEach{it.delete() }
 
     class GlowBtn(c: Context, val lbl: String, fHex: String, sHex: String, val ic: Int) : View(c) {
         val fc = Color.parseColor(fHex); val sc = Color.parseColor(sHex); val p = Paint(Paint.ANTI_ALIAS_FLAG)
