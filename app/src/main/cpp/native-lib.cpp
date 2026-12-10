@@ -2,102 +2,45 @@
 #include <fstream>
 #include <vector>
 #include <cmath>
-
+#include <atomic>
 using namespace std;
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_example_audio360_MainActivity_convertTo360(
-        JNIEnv* env,
-        jobject /* this */,
-        jstring inputPathJ,
-        jstring outputPathJ) {
+atomic<bool> stopReq(false);
+extern "C" JNIEXPORT void JNICALL Java_com_example_audio360_MainActivity_requestStop(JNIEnv*, jobject) { stopReq.store(true); }
 
-    const char* inputPath = env->GetStringUTFChars(inputPathJ, nullptr);
-    const char* outputPath = env->GetStringUTFChars(outputPathJ, nullptr);
+extern "C" JNIEXPORT jboolean JNICALL Java_com_example_audio360_MainActivity_convertTo360(JNIEnv* env, jobject, jstring inJ, jstring outJ) {
+    stopReq.store(false);
+    const char* inP = env->GetStringUTFChars(inJ, nullptr); const char* outP = env->GetStringUTFChars(outJ, nullptr);
+    ifstream inFile(inP, ios::binary);
+    if (!inFile) { env->ReleaseStringUTFChars(inJ, inP); env->ReleaseStringUTFChars(outJ, outP); return JNI_FALSE; }
+    vector<char> d((istreambuf_iterator<char>(inFile)), istreambuf_iterator<char>()); inFile.close();
+    if (d.size() <= 44 || stopReq.load()) { env->ReleaseStringUTFChars(inJ, inP); env->ReleaseStringUTFChars(outJ, outP); return JNI_FALSE; }
 
-    ifstream inFile(inputPath, ios::binary);
-    if (!inFile) {
-        env->ReleaseStringUTFChars(inputPathJ, inputPath);
-        env->ReleaseStringUTFChars(outputPathJ, outputPath);
-        return JNI_FALSE;
+    short* s = (short*)(&d[44]); size_t tot = (d.size() - 44) / 2;
+    vector<short> dry(s, s + tot);
+    for (size_t i = 7000; i < tot; i++) {
+        if (i % 50000 == 0 && stopReq.load()) { env->ReleaseStringUTFChars(inJ, inP); env->ReleaseStringUTFChars(outJ, outP); return JNI_FALSE; }
+        int m = (int)(dry[i] * 0.82 + dry[i - 7000] * 0.22);
+        s[i] = (short)(m > 32767 ? 32767 : (m < -32768 ? -32768 : m));
     }
 
-    vector<char> fileData((istreambuf_iterator<char>(inFile)), istreambuf_iterator<char>());
-    inFile.close();
-
-    size_t dataStart = 44;
-    if (fileData.size() <= dataStart) {
-        env->ReleaseStringUTFChars(inputPathJ, inputPath);
-        env->ReleaseStringUTFChars(outputPathJ, outputPath);
-        return JNI_FALSE;
+    size_t fc = tot / 2; vector<short> L(fc), R(fc);
+    for (size_t f = 0; f < fc; f++) { L[f] = s[f * 2]; R[f] = s[f * 2 + 1]; }
+    double ang = 0.0, pL = 0.0, pR = 0.0;
+    for (size_t f = 35; f < fc; f++) {
+        if (f % 25000 == 0 && stopReq.load()) { env->ReleaseStringUTFChars(inJ, inP); env->ReleaseStringUTFChars(outJ, outP); return JNI_FALSE; }
+        double pan = sin(ang), front = cos(ang); int off = (int)(pan * 28.0);
+        double rL = L[off > 0 ? f - off : f], rR = R[off < 0 ? f + off : f];
+        double sm = 0.15 + 0.55 * ((1.0 - front) / 2.0);
+        pL += (1.0 - sm) * (rL - pL); pR += (1.0 - sm) * (rR - pR);
+        double dv = 0.85 + 0.15 * front;
+        int oL = (int)(pL * (0.28 + 0.72 * ((1.0 - pan) / 2.0)) * dv);
+        int oR = (int)(pR * (0.28 + 0.72 * ((1.0 + pan) / 2.0)) * dv);
+        s[f * 2] = (short)(oL > 32767 ? 32767 : (oL < -32768 ? -32768 : oL));
+        s[f * 2 + 1] = (short)(oR > 32767 ? 32767 : (oR < -32768 ? -32768 : oR));
+        ang += 0.00003;
     }
-
-    short* samples = (short*)(&fileData[dataStart]);
-    size_t totalSamples = (fileData.size() - dataStart) / sizeof(short);
-
-    // ১. হলঘরের প্রতিধ্বনি (Room Reverb)
-    vector<short> dryAudio(samples, samples + totalSamples);
-    size_t reverbDelay = 7000;
-    for (size_t i = reverbDelay; i < totalSamples; i++) {
-        int mixed = (int)(dryAudio[i] * 0.82 + dryAudio[i - reverbDelay] * 0.22);
-        if (mixed > 32767) mixed = 32767;
-        if (mixed < -32768) mixed = -32768;
-        samples[i] = (short)mixed;
-    }
-
-    // ২. বাম ও ডান চ্যানেল আলাদা করা
-    size_t frameCount = totalSamples / 2;
-    vector<short> leftChannel(frameCount);
-    vector<short> rightChannel(frameCount);
-    for (size_t f = 0; f < frameCount; f++) {
-        leftChannel[f]  = samples[f * 2];
-        rightChannel[f] = samples[f * 2 + 1];
-    }
-
-    // ৩. ৩৬০° বৃত্তাকার গতি (ITD Time Delay + Head Shadow + Circular Volume)
-    double angle = 0.0;
-    double prevLeft = 0.0, prevRight = 0.0;
-
-    for (size_t f = 35; f < frameCount; f++) {
-        double pan   = sin(angle);
-        double front = cos(angle);
-
-        int delayOffset = (int)(pan * 28.0);
-        size_t leftIdx  = (delayOffset > 0) ? (f - delayOffset) : f;
-        size_t rightIdx = (delayOffset < 0) ? (f + delayOffset) : f;
-
-        double rawL = leftChannel[leftIdx];
-        double rawR = rightChannel[rightIdx];
-
-        double backFactor = (1.0 - front) / 2.0;
-        double smooth = 0.15 + 0.55 * backFactor;
-
-        double filteredL = prevLeft  + (1.0 - smooth) * (rawL - prevLeft);
-        double filteredR = prevRight + (1.0 - smooth) * (rawR - prevRight);
-        prevLeft  = filteredL;
-        prevRight = filteredR;
-
-        double depthVolume = 0.85 + 0.15 * front;
-        double leftGain    = (0.28 + 0.72 * ((1.0 - pan) / 2.0)) * depthVolume;
-        double rightGain   = (0.28 + 0.72 * ((1.0 + pan) / 2.0)) * depthVolume;
-
-        int outL = (int)(filteredL * leftGain);
-        int outR = (int)(filteredR * rightGain);
-
-        if (outL > 32767) outL = 32767; else if (outL < -32768) outL = -32768;
-        if (outR > 32767) outR = 32767; else if (outR < -32768) outR = -32768;
-
-        samples[f * 2]     = (short)outL;
-        samples[f * 2 + 1] = (short)outR;
-
-        angle += 0.00003;
-    }
-
-    ofstream outFile(outputPath, ios::binary);
-    outFile.write(fileData.data(), fileData.size());
-    outFile.close();
-
-    env->ReleaseStringUTFChars(inputPathJ, inputPath);
-    env->ReleaseStringUTFChars(outputPathJ, outputPath);
-    return JNI_TRUE;
+    if (stopReq.load()) { env->ReleaseStringUTFChars(inJ, inP); env->ReleaseStringUTFChars(outJ, outP); return JNI_FALSE; }
+    ofstream outFile(outP, ios::binary); outFile.write(d.data(), d.size()); outFile.close();
+    env->ReleaseStringUTFChars(inJ, inP); env->ReleaseStringUTFChars(outJ, outP); return JNI_TRUE;
 }
