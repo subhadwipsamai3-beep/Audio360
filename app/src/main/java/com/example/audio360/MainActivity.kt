@@ -116,17 +116,35 @@ class MainActivity : Activity() {
             override fun onStopTrackingTouch(s: SeekBar?) {}
         })
     }
-    private fun togglePlay() {
+        private fun startPlayback() {
         mp?.let {
-            if (it.isPlaying) {
-                it.pause(); bPlay.act = false
-            } else {
-                IslandHelper.requestFocus(this) { runOnUiThread { if (mp?.isPlaying == true) togglePlay() } }
-                it.start(); bPlay.act = true; hnd.post(tick)
+            if (!it.isPlaying) {
+                IslandHelper.requestFocus(this) { runOnUiThread { pausePlayback() } }
+                it.start()
+                bPlay.act = true
+                bPlay.invalidate()
+                hnd.post(tick)
+                syncIsland()
             }
-            bPlay.invalidate(); syncIsland()
         }
     }
+
+    private fun pausePlayback() {
+        mp?.let {
+            if (it.isPlaying) {
+                it.pause()
+            }
+            bPlay.act = false
+            bPlay.invalidate()
+            hnd.removeCallbacks(tick)
+            syncIsland()
+        }
+    }
+
+    private fun togglePlay() {
+        mp?.let { if (it.isPlaying) pausePlayback() else startPlayback() }
+    }
+
 
     private fun syncIsland() {
         mp?.let {
