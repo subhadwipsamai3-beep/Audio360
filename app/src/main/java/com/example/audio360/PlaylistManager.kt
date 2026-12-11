@@ -14,7 +14,7 @@ object PlaylistManager {
 
     fun installSampleIfFirstLaunch(ctx: Context) {
         val prefs = ctx.getSharedPreferences("audio360_prefs", Context.MODE_PRIVATE)
-        if (prefs.getBoolean("sample_installed", false)) return
+        if (prefs.getBoolean("sample_v2_installed", false)) return
         try {
             val rawId = ctx.resources.getIdentifier("sample_8d", "raw", ctx.packageName)
             if (rawId != 0) {
@@ -22,8 +22,8 @@ object PlaylistManager {
                 ctx.resources.openRawResource(rawId).use { input ->
                     FileOutputStream(dest).use { output -> input.copyTo(output) }
                 }
+                prefs.edit().putBoolean("sample_v2_installed", true).apply()
             }
-            prefs.edit().putBoolean("sample_installed", true).apply()
         } catch (_: Exception) {}
     }
 
