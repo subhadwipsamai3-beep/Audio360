@@ -56,32 +56,54 @@ class MainActivity : Activity() {
         val frameRoot = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0B0E1A")); fitsSystemWindows = true }
         val mainCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 22, 28, 38) }
 
-        val topBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(10, 4, 4, 16) }
-        val appIconView = ImageView(this).apply {
-            setImageResource(R.mipmap.ic_launcher)
-            layoutParams = LinearLayout.LayoutParams(96, 96).apply { rightMargin = 20 }
+                val topBar = RelativeLayout(this).apply {
+            setPadding(10, 10, 10, 20)
         }
-        val titleBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-        val t1 = TextView(this).apply { text = "8D AUDIO CONVERTER"; textSize = 21f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE) }
-        tvSt = TextView(this).apply { text = "● Status: Ready"; textSize = 12.5f; setTextColor(Color.parseColor("#38BDF8")) }
+        val titleBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = RelativeLayout.LayoutParams(-2, -2).apply {
+                addRule(RelativeLayout.CENTER_IN_PARENT)
+            }
+        }
+        val t1 = TextView(this).apply {
+            text = "8D AUDIO CONVERTER"
+            textSize = 22f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        }
+        tvSt = TextView(this).apply {
+            text = "● Status: Ready"
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#38BDF8"))
+            gravity = Gravity.CENTER
+            setPadding(0, 4, 0, 0)
+        }
         titleBox.addView(t1); titleBox.addView(tvSt)
 
         val btnDots = TextView(this).apply {
-            text = "⋮"; textSize = 30f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(24, 6, 20, 6)
+            text = "⋮"; textSize = 30f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setPadding(24, 6, 20, 6)
+            layoutParams = RelativeLayout.LayoutParams(-2, -2).apply {
+                addRule(RelativeLayout.ALIGN_PARENT_END)
+                addRule(RelativeLayout.CENTER_VERTICAL)
+            }
             setOnClickListener { openRightDrawer() }
         }
-        topBar.addView(appIconView); topBar.addView(titleBox); topBar.addView(btnDots)
+        topBar.addView(titleBox); topBar.addView(btnDots)
 
-        // আরও চওড়া ও লম্বা Convert ও Stop বাটন (তোমার মার্ক করা মাপ অনুযায়ী!)
-        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 4, 0, 14) }
+        // আরও লম্বা ও চওড়া Convert ও Stop বাটন (height = 310)
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 6, 0, 16) }
         bConv = SideGlowBtn(this, "Convert Audio", "#BE185D", "#F43F5E").apply {
-            layoutParams = LinearLayout.LayoutParams(0, 260, 1f).apply { rightMargin = 10 }
+            layoutParams = LinearLayout.LayoutParams(0, 310, 1f).apply { rightMargin = 10 }
         }
         bStop = SideGlowBtn(this, "Stop Convert", "#1D4ED8", "#60A5FA").apply {
-            layoutParams = LinearLayout.LayoutParams(0, 260, 1f).apply { leftMargin = 10 }
+            layoutParams = LinearLayout.LayoutParams(0, 310, 1f).apply { leftMargin = 10 }
             isEnabled = false; alpha = 0.42f
         }
         btnRow.addView(bConv); btnRow.addView(bStop)
+
 
         wheelView = WheelPlaylistView(this).apply {
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
