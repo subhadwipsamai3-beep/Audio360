@@ -16,23 +16,6 @@ object PlaylistManager {
         return getPlaylistDir(ctx).listFiles()?.filter { it.extension == "m4a" || it.extension == "wav" }?.sortedBy { it.lastModified() } ?: emptyList()
     }
 
-    fun addCompressedSong(ctx: Context, tempWav: File, songTitle: String): File {
-        val safeName = songTitle.replace(Regex("[^a-zA-Z0-9 _-]"), "").trim().ifEmpty { "Spatial_8D" }
-        var dest = File(getPlaylistDir(ctx), "${safeName}.m4a")
-        var count = 1
-        while (dest.exists()) {
-            dest = File(getPlaylistDir(ctx), "${safeName}_$count.m4a")
-            count++
-        }
-        val ok = AudioCompressor.wavToM4a(tempWav, dest)
-        if (!ok) {
-            dest = File(getPlaylistDir(ctx), "${safeName}_$count.wav")
-            tempWav.copyTo(dest, overwrite = true)
-        }
-        tempWav.delete()
-        return dest
-    }
-
     fun saveSongToDownloads(ctx: Context, srcFile: File): Boolean {
         return try {
             val fName = "${srcFile.nameWithoutExtension}_360_8D.${srcFile.extension}"
