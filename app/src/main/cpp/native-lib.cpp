@@ -30,8 +30,8 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_example_audio360_MainActivity_pro
     for (size_t f = 0; f < fc; f++) {
         short curL = s[f * 2];
         short curR = s[f * 2 + 1];
-        int mL = (int)(curL * 0.82 + gRingL[gRingIdx] * 0.20);
-        int mR = (int)(curR * 0.82 + gRingR[gRingIdx] * 0.20);
+        int mL = (int)(curL * 0.75 + gRingL[gRingIdx] * 0.18);
+        int mR = (int)(curR * 0.75 + gRingR[gRingIdx] * 0.18);
         gRingL[gRingIdx] = curL;
         gRingR[gRingIdx] = curR;
         gRingIdx = (gRingIdx + 1) % 4410;
