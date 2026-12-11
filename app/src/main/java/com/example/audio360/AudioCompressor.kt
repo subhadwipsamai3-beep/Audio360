@@ -2,22 +2,14 @@ package com.example.audio360
 
 import android.media.*
 import java.io.File
-import java.io.FileInputStream
-import java.nio.ByteBuffer
 
 object AudioCompressor {
-    fun wavToM4a(wavFile: File, outM4aFile: File): Boolean {
+    fun pcmToM4a(pcmBytes: ByteArray, sampleRate: Int, outM4aFile: File, isCancelled: () -> Boolean): Boolean {
         return try {
-            val fis = FileInputStream(wavFile)
-            val header = ByteArray(44)
-            if (fis.read(header) < 44) { fis.close(); return false }
-            val sampleRate = ByteBuffer.wrap(header, 24, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
-            val channels = ByteBuffer.wrap(header, 22, 2).order(java.nio.ByteOrder.LITTLE_ENDIAN).short.toInt()
-
-            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channels).apply {
+            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 2).apply {
                 setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                setInteger(MediaFormat.KEY_BIT_RATE, 192000)
-                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+                setInteger(MediaFormat.KEY_BIT_RATE, 128000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 65536)
             }
 
             val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
@@ -29,30 +21,29 @@ object AudioCompressor {
             var muxerStarted = false
 
             val bufInfo = MediaCodec.BufferInfo()
-            val chunk = ByteArray(8192)
-            var totalBytesRead = 0L
+            var offset = 0
             var eosSent = false
 
-            while (true) {
+            while (!isCancelled()) {
                 if (!eosSent) {
-                    val inIdx = encoder.dequeueInputBuffer(10000)
+                    val inIdx = encoder.dequeueInputBuffer(1000)
                     if (inIdx >= 0) {
                         val inBuf = encoder.getInputBuffer(inIdx)!!
                         inBuf.clear()
-                        val read = fis.read(chunk, 0, minOf(chunk.size, inBuf.remaining()))
-                        if (read < 0) {
+                        if (offset >= pcmBytes.size) {
                             encoder.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             eosSent = true
                         } else {
-                            inBuf.put(chunk, 0, read)
-                            val ptsUs = (totalBytesRead * 1_000_000L) / (sampleRate * channels * 2L)
-                            encoder.queueInputBuffer(inIdx, 0, read, ptsUs, 0)
-                            totalBytesRead += read
+                            val len = minOf(pcmBytes.size - offset, inBuf.remaining())
+                            inBuf.put(pcmBytes, offset, len)
+                            val ptsUs = (offset * 1_000_000L) / (sampleRate * 4L)
+                            encoder.queueInputBuffer(inIdx, 0, len, ptsUs, 0)
+                            offset += len
                         }
                     }
                 }
 
-                val outIdx = encoder.dequeueOutputBuffer(bufInfo, 10000)
+                val outIdx = encoder.dequeueOutputBuffer(bufInfo, 1000)
                 if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     trackIndex = muxer.addTrack(encoder.outputFormat)
                     muxer.start()
@@ -68,9 +59,9 @@ object AudioCompressor {
                     if ((bufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
                 }
             }
-            fis.close(); encoder.stop(); encoder.release()
+            encoder.stop(); encoder.release()
             if (muxerStarted) { muxer.stop(); muxer.release() }
-            true
+            !isCancelled()
         } catch (e: Exception) {
             false
         }
