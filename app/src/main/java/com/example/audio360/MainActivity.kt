@@ -38,6 +38,8 @@ class MainActivity : Activity() {
 
     external fun processPcmInRam(pcmArray: ByteArray):Boolean
     external fun requestStop()
+    external fun reset8DEngine()
+    external fun processChunkInRam(chunkArr: ByteArray,byteLen: Int):Boolean
 
     private val tick = object : Runnable {
         override fun run() {
