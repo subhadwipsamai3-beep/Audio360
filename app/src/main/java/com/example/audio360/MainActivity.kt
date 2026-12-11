@@ -273,15 +273,6 @@ class MainActivity : Activity() {
         } catch (_: Exception) {}
     }
 
-    private fun pausePlayback() {
-        try {
-            mp?.let { if (it.isPlaying) it.pause() }
-            bPlay.act = false; bPlay.invalidate()
-            wheelView.isPlayingCurrent = false; wheelView.invalidate()
-            hnd.removeCallbacks(tick); syncIsland()
-        } catch (_: Exception) {}
-    }
-
 
     private fun pausePlayback() {
         mp?.let { if (it.isPlaying) it.pause() }
@@ -367,29 +358,6 @@ class MainActivity : Activity() {
             }
         }
         pool.shutdown()
-    }
-
-    private fun decodeToPcmRam(u: Uri): Pair<ByteArray, Int>? {
-        return try {
-            val ex = MediaExtractor().apply { setDataSource(this@MainActivity, u, null) }
-            var idx = -1; var fmt: MediaFormat? = null
-            for (i in 0 until ex.trackCount) { val f = ex.getTrackFormat(i); if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) { idx = i; fmt = f; break } }
-            ex.selectTrack(idx); var rt = fmt!!.getInteger(MediaFormat.KEY_SAMPLE_RATE); var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            val cd = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).apply { configure(fmt, null, null, 0); start() }
-            val pcm = ByteArrayOutputStream(4 * 1024 * 1024); val inf = MediaCodec.BufferInfo(); var eos = false
-            while (!cancel) {
-                if (!eos) { val i = cd.dequeueInputBuffer(1000); if (i >= 0) { val sz = ex.readSampleData(cd.getInputBuffer(i)!!, 0); if (sz < 0) { cd.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); eos = true } else { cd.queueInputBuffer(i, 0, sz, ex.sampleTime, 0); ex.advance() } } }
-                val o = cd.dequeueOutputBuffer(inf, 1000)
-                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { rt = cd.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = cd.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }
-                else if (o >= 0) {
-                    val b = cd.getOutputBuffer(o)!!; val ck = ByteArray(inf.size); b.get(ck); b.clear()
-                    if (ch == 1) { val m = ShortArray(ck.size / 2); ByteBuffer.wrap(ck).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(m); val s = ByteBuffer.allocate(m.size * 4).order(ByteOrder.LITTLE_ENDIAN); for (x in m) { s.putShort(x); s.putShort(x) }; pcm.write(s.array()) } else pcm.write(ck)
-                    cd.releaseOutputBuffer(o, false); if ((inf.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
-                }
-            }
-            cd.stop(); cd.release(); ex.release()
-            if (cancel) null else Pair(pcm.toByteArray(), rt)
-        } catch (e: Exception) { null }
     }
 
 
