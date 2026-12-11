@@ -11,15 +11,15 @@ class WheelPlaylistView(ctx: Context) : View(ctx) {
     var songs: List<File> = emptyList()
         set(value) {
             field = value
-            if (currentIndex >= value.size) currentIndex = max(0, value.size - 1)
-            scrollYPos = currentIndex * itemHeight
+            if (playingIndex >= value.size) playingIndex = -1
+            scrollYPos = max(0, playingIndex) * itemHeight
             invalidate()
         }
-    var currentIndex = 0
+    var playingIndex = -1
     var isPlayingCurrent = false
     var onPlaySongAt: ((Int) -> Unit)? = null
 
-    private val itemHeight = 148f
+    private val itemHeight = 144f
     private var scrollYPos = 0f
     private var lastTouchY = 0f
     private var downY = 0f
@@ -33,7 +33,6 @@ class WheelPlaylistView(ctx: Context) : View(ctx) {
 
     fun focusIndex(idx: Int) {
         if (idx in songs.indices) {
-            currentIndex = idx
             scroller.startScroll(0, scrollYPos.toInt(), 0, (idx * itemHeight - scrollYPos).toInt(), 280)
             invalidate()
         }
@@ -110,18 +109,17 @@ class WheelPlaylistView(ctx: Context) : View(ctx) {
             val yPos = cy + diff * itemHeight
             if (yPos < -itemHeight || yPos > height + itemHeight) continue
 
-            val normDist = (abs(diff) / 2.6f).coerceIn(0f, 1f)
-            val scale = 1.0f - 0.26f * normDist
+            val normDist = (abs(diff) / 2.4f).coerceIn(0f, 1f)
+            val scale = 1.0f - 0.25f * normDist
             val alpha = ((1.0f - 0.72f * normDist) * 255).toInt().coerceIn(25, 255)
             val isCenter = abs(diff) < 0.45f
 
-            val cardW = (width - 24f) * scale
-            val cardH = (itemHeight - 22f) * scale
+            val cardW = (width - 20f) * scale
+            val cardH = (itemHeight - 20f) * scale
             val left = (width - cardW) / 2f
             val top = yPos - cardH / 2f
             val rect = RectF(left, top, left + cardW, top + cardH)
 
-            // Transparent Glassy Card
             p.style = Paint.Style.FILL
             p.color = if (isCenter) Color.argb(alpha, 30, 41, 75) else Color.argb((alpha * 0.65f).toInt(), 20, 27, 48)
             c.drawRoundRect(rect, 28f * scale, 28f * scale, p)
@@ -131,7 +129,6 @@ class WheelPlaylistView(ctx: Context) : View(ctx) {
             p.color = if (isCenter) Color.argb(alpha, 56, 189, 248) else Color.argb((alpha * 0.5f).toInt(), 100, 116, 139)
             c.drawRoundRect(rect, 28f * scale, 28f * scale, p)
 
-            // Song Name
             txtP.textAlign = Paint.Align.LEFT
             txtP.textSize = 36f * scale
             txtP.color = Color.argb(alpha, 255, 255, 255)
@@ -140,9 +137,8 @@ class WheelPlaylistView(ctx: Context) : View(ctx) {
             val dispTitle = if (title.length > maxChars) title.substring(0, maxChars) + "..." else title
             c.drawText(dispTitle, left + 30f * scale, yPos + 12f * scale, txtP)
 
-            // Center Play Circle Button (হুবহু স্কেচের মতো Song 3-এর ডানপাশে)
             if (isCenter) {
-                val btnR = 34f * scale
+                val btnR = 35f * scale
                 val bx = rect.right - 56f * scale
                 p.style = Paint.Style.FILL; p.color = Color.parseColor("#4F46E5")
                 c.drawCircle(bx, yPos, btnR, p)
@@ -150,7 +146,7 @@ class WheelPlaylistView(ctx: Context) : View(ctx) {
                 c.drawCircle(bx, yPos, btnR, p)
 
                 p.style = Paint.Style.FILL; p.color = Color.WHITE
-                if (i == currentIndex && isPlayingCurrent) {
+                if (i == playingIndex && isPlayingCurrent) {
                     c.drawRect(bx - 10f, yPos - 12f, bx - 3f, yPos + 12f, p)
                     c.drawRect(bx + 3f, yPos - 12f, bx + 10f, yPos + 12f, p)
                 } else {
