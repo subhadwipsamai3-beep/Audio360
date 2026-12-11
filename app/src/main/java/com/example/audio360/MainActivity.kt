@@ -33,7 +33,7 @@ class MainActivity : Activity() {
     private var mp: MediaPlayer? = null
     private var playlist: List<File> = emptyList()
     private var curIdx = 0
-    private var loaded = false; private var rep = true
+    private var loaded = false; private var repeatOne = false
     @Volatile private var cancel = false
     private val hnd = Handler(Looper.getMainLooper())
 
@@ -196,7 +196,13 @@ class MainActivity : Activity() {
         bPlay.setOnClickListener { togglePlay() }
         bPrev.setOnClickListener { playPrevSong() }
         bNext.setOnClickListener { playNextSong() }
-        bRep.setOnClickListener { rep = !rep; bRep.act = rep; bRep.invalidate(); Toast.makeText(this, if (rep) "Loop Playlist: ON" else "Play Once", Toast.LENGTH_SHORT).show() }
+        bRep.setOnClickListener {
+    repeatOne = !repeatOne
+    bRep.act = repeatOne
+    bRep.invalidate()
+    Toast.makeText(this, if (repeatOne) "Repeat One Song" else "Loop All Songs", Toast.LENGTH_SHORT).show()
+}
+
         bList.setOnClickListener { PlaylistSheetHelper.showPlaylistSheet(this, false, { idx -> playAtIndex(idx) }, { refreshPlaylist() }) }
 
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -261,16 +267,16 @@ class MainActivity : Activity() {
                 setDataSource(file.absolutePath)
                 prepare()
                 isLooping = false
-                setOnCompletionListener {
-                    if (playlist.size > 1) {
-                        val next = (curIdx + 1) % playlist.size
-                        if (next == 0 && !rep) pausePlayback() else playAtIndex(next)
-                    } else if (rep) {
+                                setOnCompletionListener {
+                    if (repeatOne) {
                         try { seekTo(0); sb.progress = 0; tvCur.text = "00:00"; start(); syncIsland() } catch (_: Exception) {}
+                    } else if (playlist.isNotEmpty()) {
+                        playAtIndex((curIdx + 1) % playlist.size)
                     } else {
                         pausePlayback()
                     }
                 }
+
             }
             mp = newMp
             sb.max = newMp.duration; sb.isEnabled = true; sb.progress = 0
