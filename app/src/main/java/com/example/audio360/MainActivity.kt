@@ -179,9 +179,22 @@ class MainActivity : Activity() {
                 if (ok && !cancel) {
                     tvSt.text = "●  Status: Ready"; tvSub.text = "Put on headphones & press Play"
                     mp?.release(); mp = MediaPlayer().apply {
-                        setDataSource(fOut!!.absolutePath); prepare(); isLooping = rep; val v = if (mute) 0f else 1f; setVolume(v, v)
-                        setOnCompletionListener { if (!rep) { hnd.removeCallbacks(tick); bPlay.act = false; bPlay.invalidate(); sb.progress = 0; tvCur.text = "00:00"; syncIsland() } }
-                    }
+                        setDataSource(fOut!!.absolutePath); prepare(); isLooping = false; val v = if (mute) 0f else 1f; setVolume(v, v)
+                                                setOnCompletionListener {
+                            if (rep) {
+                                seekTo(0)
+                                sb.progress = 0
+                                tvCur.text = "00:00"
+                                start()
+                                syncIsland()
+                            } else {
+                                hnd.removeCallbacks(tick)
+                                bPlay.act = false; bPlay.invalidate()
+                                sb.progress = 0; tvCur.text = "00:00"
+                                syncIsland()
+                            }
+                        }
+
                     sb.max = mp!!.duration; sb.isEnabled = true; tvTot.text = fmt(mp!!.duration); tvCur.text = "00:00"
                     bPlay.act = false; bPlay.isEnabled = true; bPlay.alpha = 1f; bPlay.invalidate()
                     bDel.isEnabled = true; bDel.alpha = 1f; bDwn.isEnabled = true; bDwn.alpha = 1f
