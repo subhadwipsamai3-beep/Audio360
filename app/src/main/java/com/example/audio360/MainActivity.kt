@@ -10,16 +10,15 @@ import android.graphics.drawable.GradientDrawable
 import android.media.*
 import android.net.Uri
 import android.os.*
-import android.text.TextUtils 
+import android.text.TextUtils
 import android.view.*
 import android.widget.*
 import java.io.*
-import java.nio.*
 import kotlin.math.sin
 
 class MainActivity : Activity() {
     private lateinit var tvSt: TextView; private lateinit var tvSong: TextView
-    private lateinit var progBox: LinearLayout; private lateinit var progBar:ProgressBar;private lateinit var tvProgPct: TextView
+    private lateinit var progBox: LinearLayout; private lateinit var progBar: ProgressBar; private lateinit var tvProgPct: TextView
     private lateinit var bConv: SideGlowBtn; private lateinit var bStop: SideGlowBtn
     private lateinit var wheelView: WheelPlaylistView
     private lateinit var bPrev: MiniBtn; private lateinit var bPlay: MiniBtn; private lateinit var bNext: MiniBtn
@@ -29,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var drawerOverlay: FrameLayout
     private lateinit var drawerPanel: LinearLayout
     private lateinit var tvDrawerStorage: TextView
+    private lateinit var auroraView: AuroraOverlayView
 
     private var mp: MediaPlayer? = null
     private var playlist: List<File> = emptyList()
@@ -37,95 +37,93 @@ class MainActivity : Activity() {
     @Volatile private var cancel = false
     private val hnd = Handler(Looper.getMainLooper())
 
-    external fun processPcmInRam(pcmArray: ByteArray):Boolean
     external fun requestStop()
     external fun reset8DEngine()
-    external fun processChunkInRam(chunkArr: ByteArray,byteLen: Int):Boolean
+    external fun processChunkInRam(chunkArr: ByteArray, byteLen: Int): Boolean
 
     private val tick = object : Runnable {
         override fun run() {
-            mp?.let { if (it.isPlaying) { sb.progress = it.currentPosition; tvCur.text = fmt(it.currentPosition) } }
+            try {
+                mp?.let { if (it.isPlaying) { sb.progress = it.currentPosition; tvCur.text = fmt(it.currentPosition) } }
+            } catch (_: Exception) {}
             hnd.postDelayed(this, 250)
         }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.action == MotionEvent.ACTION_DOWN && ::auroraView.isInitialized) {
+            auroraView.spawnBurst(ev.rawX, ev.rawY)
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         cacheDir.listFiles()?.forEach { it.delete() }
+        PlaylistManager.installSampleIfFirstLaunch(this)
+
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 202)
         }
 
         val frameRoot = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0B0E1A")); fitsSystemWindows = true }
-        val mainCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 22, 28, 38) }
+        val mainCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 20, 28, 38) }
 
-                val topBar = RelativeLayout(this).apply {
-            setPadding(10, 10, 10, 20)
+        val topBar = RelativeLayout(this).apply { setPadding(10, 6, 10, 14) }
+        val headerCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = RelativeLayout.LayoutParams(-2, -2).apply { addRule(RelativeLayout.CENTER_IN_PARENT) }
         }
-        val titleBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            layoutParams = RelativeLayout.LayoutParams(-2, -2).apply {
-                addRule(RelativeLayout.CENTER_IN_PARENT)
+        val logoView = object : View(this) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            override fun onDraw(c: Canvas) {
+                val cx = width / 2f; val cy = height / 2f + 8f
+                p.style = Paint.Style.STROKE; p.strokeWidth = 5.5f; p.color = Color.parseColor("#38BDF8")
+                c.drawArc(RectF(cx - 28f, cy - 28f, cx + 28f, cy + 28f), 180f, 180f, false, p)
+                p.style = Paint.Style.FILL; p.color = Color.parseColor("#818CF8")
+                c.drawRoundRect(RectF(cx - 35f, cy - 3f, cx - 23f, cy + 18f), 6f, 6f, p)
+                c.drawRoundRect(RectF(cx + 23f, cy - 3f, cx + 35f, cy + 18f), 6f, 6f, p)
+                p.strokeWidth = 3.5f; val ha = floatArrayOf(8f, 18f, 12f, 22f, 10f)
+                for (i in ha.indices) {
+                    val o = 46f + i * 10f
+                    p.color = if (i % 2 == 0) Color.parseColor("#38BDF8") else Color.parseColor("#F472B6")
+                    c.drawLine(cx - o, cy - ha[i] / 2, cx - o, cy + ha[i] / 2, p)
+                    c.drawLine(cx + o, cy - ha[i] / 2, cx + o, cy + ha[i] / 2, p)
+                }
             }
-        }
-        val t1 = TextView(this).apply {
-            text = "8D AUDIO CONVERTER"
-            textSize = 22f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        }
-        tvSt = TextView(this).apply {
-            text = "● Status: Ready"
-            textSize = 12.5f
-            setTextColor(Color.parseColor("#38BDF8"))
-            gravity = Gravity.CENTER
-            setPadding(0, 4, 0, 0)
-        }
-        titleBox.addView(t1); titleBox.addView(tvSt)
+        }.apply { layoutParams = LinearLayout.LayoutParams(280, 90) }
+
+        val t1 = TextView(this).apply { text = "8D AUDIO CONVERTER"; textSize = 21f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE); gravity = Gravity.CENTER }
+        tvSt = TextView(this).apply { text = "● Status: Ready"; textSize = 12f; setTextColor(Color.parseColor("#38BDF8")); gravity = Gravity.CENTER; setPadding(0, 2, 0, 0) }
+        headerCol.addView(logoView); headerCol.addView(t1); headerCol.addView(tvSt)
 
         val btnDots = TextView(this).apply {
-            text = "⋮"; textSize = 30f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            setPadding(24, 6, 20, 6)
-            layoutParams = RelativeLayout.LayoutParams(-2, -2).apply {
-                addRule(RelativeLayout.ALIGN_PARENT_END)
-                addRule(RelativeLayout.CENTER_VERTICAL)
-            }
+            text = "⋮"; textSize = 30f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(24, 6, 20, 6)
+            layoutParams = RelativeLayout.LayoutParams(-2, -2).apply { addRule(RelativeLayout.ALIGN_PARENT_END); addRule(RelativeLayout.CENTER_VERTICAL) }
             setOnClickListener { openRightDrawer() }
         }
-        topBar.addView(titleBox); topBar.addView(btnDots)
-                progBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding(16, 12, 16, 14)
-            background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 22f; setStroke(2, Color.parseColor("#38BDF8")) }
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 12 }
+        topBar.addView(headerCol); topBar.addView(btnDots)
+
+        progBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE; setPadding(20, 14, 20, 16)
+            background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 24f; setStroke(2, Color.parseColor("#38BDF8")) }
+            layoutParams = LinearLayout.LayoutParams(-1, 118).apply { bottomMargin = 14 }
         }
         tvProgPct = TextView(this).apply {
-            text = "Preparing 8D Engine... 0%"
-            textSize = 12.5f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#38BDF8"))
-            setPadding(0, 0, 0, 6)
+            text = "Preparing 8D Engine... 0%"; textSize = 13f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#38BDF8"))
+            isSingleLine = true; ellipsize = TextUtils.TruncateAt.END; setPadding(0, 0, 0, 8)
         }
         progBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100; progress = 0
+            max = 100; progress = 0; layoutParams = LinearLayout.LayoutParams(-1, 24)
             progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#F43F5E"))
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#334155"))
         }
         progBox.addView(tvProgPct); progBox.addView(progBar)
 
-
-        // আরও লম্বা ও চওড়া Convert ও Stop বাটন (height = 310)
         val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 6, 0, 16) }
-        bConv = SideGlowBtn(this, "Convert Audio", "#BE185D", "#F43F5E").apply {
-            layoutParams = LinearLayout.LayoutParams(0, 310, 1f).apply { rightMargin = 10 }
-        }
-        bStop = SideGlowBtn(this, "Stop Convert", "#1D4ED8", "#60A5FA").apply {
-            layoutParams = LinearLayout.LayoutParams(0, 310, 1f).apply { leftMargin = 10 }
-            isEnabled = false; alpha = 0.42f
-        }
+        bConv = SideGlowBtn(this, "Convert Audio", "#BE185D", "#F43F5E").apply { layoutParams = LinearLayout.LayoutParams(0, 310, 1f).apply { rightMargin = 10 } }
+        bStop = SideGlowBtn(this, "Stop Convert", "#1D4ED8", "#60A5FA").apply { layoutParams = LinearLayout.LayoutParams(0, 310, 1f).apply { leftMargin = 10 }; isEnabled = false; alpha = 0.42f }
         btnRow.addView(bConv); btnRow.addView(bStop)
-
 
         wheelView = WheelPlaylistView(this).apply {
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
@@ -142,7 +140,6 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; setPadding(22, 24, 22, 24)
             background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 34f; setStroke(2, Color.parseColor("#334155")) }
         }
-
         val seekRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         tvCur = TextView(this).apply { text = "00:00"; setTextColor(Color.parseColor("#94A3B8")); textSize = 11.5f }
         sb = SeekBar(this).apply { isEnabled = false; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
@@ -158,7 +155,7 @@ class MainActivity : Activity() {
         btnBar.addView(bRep); btnBar.addView(bPrev); btnBar.addView(bPlay); btnBar.addView(bNext); btnBar.addView(bList)
 
         ctrlCard.addView(seekRow); ctrlCard.addView(btnBar)
-        mainCol.addView(topBar); mainCol.addView(progBox);mainCol.addView(btnRow); mainCol.addView(wheelView); mainCol.addView(tvSong); mainCol.addView(ctrlCard)
+        mainCol.addView(topBar); mainCol.addView(progBox); mainCol.addView(btnRow); mainCol.addView(wheelView); mainCol.addView(tvSong); mainCol.addView(ctrlCard)
 
         drawerOverlay = FrameLayout(this).apply { setBackgroundColor(Color.argb(150, 0, 0, 0)); visibility = View.GONE; setOnClickListener { closeRightDrawer() } }
         drawerPanel = LinearLayout(this).apply {
@@ -181,7 +178,8 @@ class MainActivity : Activity() {
         drawerPanel.addView(dTitle); drawerPanel.addView(tvDrawerStorage); drawerPanel.addView(dBtnOpen); drawerPanel.addView(dBtnDel)
         drawerOverlay.addView(drawerPanel)
 
-        frameRoot.addView(mainCol); frameRoot.addView(drawerOverlay)
+        auroraView = AuroraOverlayView(this)
+        frameRoot.addView(mainCol); frameRoot.addView(drawerOverlay); frameRoot.addView(auroraView)
         setContentView(frameRoot)
 
         try { System.loadLibrary("audio360"); loaded = true } catch (e: Throwable) { tvSt.text = "● Engine Error"; bConv.isEnabled = false }
@@ -197,12 +195,9 @@ class MainActivity : Activity() {
         bPrev.setOnClickListener { playPrevSong() }
         bNext.setOnClickListener { playNextSong() }
         bRep.setOnClickListener {
-    repeatOne = !repeatOne
-    bRep.act = repeatOne
-    bRep.invalidate()
-    Toast.makeText(this, if (repeatOne) "Repeat One Song" else "Loop All Songs", Toast.LENGTH_SHORT).show()
-}
-
+            repeatOne = !repeatOne; bRep.act = repeatOne; bRep.invalidate()
+            Toast.makeText(this, if (repeatOne) "Repeat One Song" else "Loop All Songs", Toast.LENGTH_SHORT).show()
+        }
         bList.setOnClickListener { PlaylistSheetHelper.showPlaylistSheet(this, false, { idx -> playAtIndex(idx) }, { refreshPlaylist() }) }
 
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -213,7 +208,6 @@ class MainActivity : Activity() {
 
         refreshPlaylist()
     }
-
     private fun openRightDrawer() {
         tvDrawerStorage.text = "Storage Used: ${PlaylistManager.getStorageUsedText(this)}"
         drawerOverlay.visibility = View.VISIBLE; drawerPanel.translationX = 620f
@@ -223,13 +217,9 @@ class MainActivity : Activity() {
     private fun closeRightDrawer() {
         drawerPanel.animate().translationX(620f).setDuration(180).withEndAction { drawerOverlay.visibility = View.GONE }.start()
     }
-    private fun playPrevSong() {
-        if (playlist.isNotEmpty()) playAtIndex(if (curIdx - 1 < 0) playlist.size - 1 else curIdx - 1)
-    }
 
-    private fun playNextSong() {
-        if (playlist.isNotEmpty()) playAtIndex((curIdx + 1) % playlist.size)
-    }
+    private fun playPrevSong() { if (playlist.isNotEmpty()) playAtIndex(if (curIdx - 1 < 0) playlist.size - 1 else curIdx - 1) }
+    private fun playNextSong() { if (playlist.isNotEmpty()) playAtIndex((curIdx + 1) % playlist.size) }
 
     private fun refreshPlaylist() {
         playlist = PlaylistManager.getAllSongs(this)
@@ -243,11 +233,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun playAtIndex(idx: Int) {
-        if (idx in playlist.indices) prepareSongAt(idx, autoStart = true)
-    }
+    private fun playAtIndex(idx: Int) { if (idx in playlist.indices) prepareSongAt(idx, autoStart = true) }
 
-       private fun prepareSongAt(idx: Int, autoStart: Boolean) {
+    private fun prepareSongAt(idx: Int, autoStart: Boolean) {
         if (idx !in playlist.indices) return
         curIdx = idx
         val file = playlist[idx]
@@ -257,8 +245,7 @@ class MainActivity : Activity() {
         tvSong.isSelected = true
 
         hnd.removeCallbacks(tick)
-        val oldMp = mp
-        mp = null
+        val oldMp = mp; mp = null
         try { oldMp?.stop() } catch (_: Exception) {}
         try { oldMp?.release() } catch (_: Exception) {}
 
@@ -267,7 +254,7 @@ class MainActivity : Activity() {
                 setDataSource(file.absolutePath)
                 prepare()
                 isLooping = false
-                                setOnCompletionListener {
+                setOnCompletionListener {
                     if (repeatOne) {
                         try { seekTo(0); sb.progress = 0; tvCur.text = "00:00"; start(); syncIsland() } catch (_: Exception) {}
                     } else if (playlist.isNotEmpty()) {
@@ -276,7 +263,6 @@ class MainActivity : Activity() {
                         pausePlayback()
                     }
                 }
-
             }
             mp = newMp
             sb.max = newMp.duration; sb.isEnabled = true; sb.progress = 0
@@ -301,17 +287,16 @@ class MainActivity : Activity() {
         } catch (_: Exception) {}
     }
 
-
     private fun pausePlayback() {
-        mp?.let { if (it.isPlaying) it.pause() }
-        bPlay.act = false; bPlay.invalidate()
-        wheelView.isPlayingCurrent = false; wheelView.invalidate()
-        hnd.removeCallbacks(tick); syncIsland()
+        try {
+            mp?.let { if (it.isPlaying) it.pause() }
+            bPlay.act = false; bPlay.invalidate()
+            wheelView.isPlayingCurrent = false; wheelView.invalidate()
+            hnd.removeCallbacks(tick); syncIsland()
+        } catch (_: Exception) {}
     }
 
-    private fun togglePlay() {
-        mp?.let { if (it.isPlaying) pausePlayback() else startPlayback() }
-    }
+    private fun togglePlay() { mp?.let { if (it.isPlaying) pausePlayback() else startPlayback() } }
 
     private fun syncIsland() {
         val title = if (curIdx in playlist.indices) playlist[curIdx].nameWithoutExtension else "360° 8D"
@@ -327,7 +312,9 @@ class MainActivity : Activity() {
 
     private fun stopAndClearPlayer() {
         hnd.removeCallbacks(tick); IslandHelper.clearIsland(this)
-        mp?.stop(); mp?.release(); mp = null
+        try { mp?.stop() } catch (_: Exception) {}
+        try { mp?.release() } catch (_: Exception) {}
+        mp = null
         sb.progress = 0; sb.isEnabled = false; tvCur.text = "00:00"; tvTot.text = "00:00"; tvSong.text = "Select a song from playlist"
         bPlay.act = false; bPlay.invalidate(); wheelView.playingIndex = -1; wheelView.isPlayingCurrent = false; wheelView.invalidate()
     }
@@ -342,62 +329,55 @@ class MainActivity : Activity() {
             if (uris.isNotEmpty()) convertBatch(uris)
         }
     }
-      private fun convertBatch(uris: List<Uri>) {
-     cancel = false
-     bConv.isEnabled = false; bConv.alpha = 0.42f; bStop.isEnabled = true; bStop.alpha = 1f
-     progBox.visibility = View.VISIBLE; progBar.progress = 0
-     Thread {
-         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-         var added = 0
-         for (i in uris.indices) {
-             if (cancel) break
-             val u = uris[i]
-             val name = IslandHelper.getSongName(this, u)
-             runOnUiThread {
-                 tvSt.text = "● Processing (${i + 1}/${uris.size})"
-                 tvProgPct.text = "Song ${i + 1}/${uris.size}: $name (0%)"
-                 progBar.progress = 0
-             }
 
-             reset8DEngine()
-             val safeName = name.replace(Regex("[^a-zA-Z0-9 _-]"), "").trim().ifEmpty { "Spatial_8D" }
-             var dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}.m4a")
-             var c = 1
-             while (dest.exists()) { dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}_$c.m4a"); c++ }
+    private fun convertBatch(uris: List<Uri>) {
+        cancel = false
+        bConv.isEnabled = false; bConv.alpha = 0.42f; bStop.isEnabled = true; bStop.alpha = 1f
+        progBox.visibility = View.VISIBLE; progBar.progress = 0
+        Thread {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            var added = 0
+            for (i in uris.indices) {
+                if (cancel) break
+                val u = uris[i]
+                val name = IslandHelper.getSongName(this, u)
+                runOnUiThread {
+                    tvSt.text = "● Processing (${i + 1}/${uris.size})"
+                    tvProgPct.text = "Song ${i + 1}/${uris.size}: $name (0%)"
+                    progBar.progress = 0
+                }
 
-             val ok = AudioCompressor.convertUriDirectToM4a(
-                 this, u, dest, { cancel },
-                 { pct -> runOnUiThread { progBar.progress = pct; tvProgPct.text = "Song ${i + 1}/${uris.size}: $name ($pct%)" } },
-                 { chunk, len -> processChunkInRam(chunk, len) }
-             )
+                reset8DEngine()
+                val safeName = name.replace(Regex("[^a-zA-Z0-9 _-]"), "").trim().ifEmpty { "Spatial_8D" }
+                var dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}.m4a")
+                var c = 1
+                while (dest.exists()) { dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}_$c.m4a"); c++ }
 
-             if (ok && !cancel) {
-                 added++
-                 runOnUiThread {
-                     val wasPlaying = try { mp?.isPlaying == true } catch (_: Exception) { false }
-                     val hadNoSong = (mp == null)
-                     refreshPlaylist()
-                     if (!wasPlaying && hadNoSong && added == 1) {
-                         playAtIndex(playlist.size - 1)
-                     }
-                 }
-             } else {
-                 dest.delete()
-             }
-         }
-         runOnUiThread {
-             bConv.isEnabled = true; bConv.alpha = 1f; bStop.isEnabled = false; bStop.alpha = 0.42f
-             progBox.visibility = View.GONE
-             refreshPlaylist()
-             if (added > 0) Toast.makeText(this, "$added song(s) added to playlist!", Toast.LENGTH_SHORT).show()
-             else if (cancel) tvSt.text = "● Conversion stopped"
-         }
-     }.start()
- }
-     
+                val ok = AudioCompressor.convertUriDirectToM4a(
+                    this, u, dest, { cancel },
+                    { pct -> runOnUiThread { progBar.progress = pct; tvProgPct.text = "Song ${i + 1}/${uris.size}: $name ($pct%)" } },
+                    { chunk, len -> processChunkInRam(chunk, len) }
+                )
 
-
-
+                if (ok && !cancel) {
+                    added++
+                    runOnUiThread {
+                        val wasPlaying = try { mp?.isPlaying == true } catch (_: Exception) { false }
+                        val hadNoSong = (mp == null)
+                        refreshPlaylist()
+                        if (!wasPlaying && hadNoSong && added == 1) playAtIndex(playlist.size - 1)
+                    }
+                } else dest.delete()
+            }
+            runOnUiThread {
+                bConv.isEnabled = true; bConv.alpha = 1f; bStop.isEnabled = false; bStop.alpha = 0.42f
+                progBox.visibility = View.GONE
+                refreshPlaylist()
+                if (added > 0) Toast.makeText(this, "$added song(s) added to playlist!", Toast.LENGTH_SHORT).show()
+                else if (cancel) tvSt.text = "● Conversion stopped"
+            }
+        }.start()
+    }
 
     private fun fmt(ms: Int): String = String.format("%02d:%02d", (ms / 1000) / 60, (ms / 1000) % 60)
     override fun onDestroy() { super.onDestroy(); stopAndClearPlayer(); cacheDir.listFiles()?.forEach { it.delete() } }
@@ -421,7 +401,7 @@ class MainActivity : Activity() {
 
     class MiniBtn(c: Context, val tp: Int, fHex: String, sHex: String, w: Int, h: Int) : View(c) {
         val fc = Color.parseColor(fHex); val sc = Color.parseColor(sHex); val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        var rb = -1f; var act = (tp == 1)
+        var rb = -1f; var act = false
         init { layoutParams = LinearLayout.LayoutParams(w, h).apply { rightMargin = if (tp == 7) 0 else 12 }; isClickable = true }
         override fun performClick(): Boolean { if (isEnabled) ValueAnimator.ofFloat(0f, 1f).apply { duration = 111L; addUpdateListener { rb = it.animatedValue as Float; invalidate() }; start() }; return super.performClick() }
         override fun onDraw(cv: Canvas) {
@@ -438,6 +418,7 @@ class MainActivity : Activity() {
                     p.style = Paint.Style.FILL
                     cv.drawPath(Path().apply { moveTo(cx + 12f, cy - 15f); lineTo(cx + 20f, cy - 8f); lineTo(cx + 10f, cy - 6f); close() }, p)
                     cv.drawPath(Path().apply { moveTo(cx - 12f, cy + 15f); lineTo(cx - 20f, cy + 8f); lineTo(cx - 10f, cy + 6f); close() }, p)
+                    if (act) { p.textSize = 18f; cv.drawText("1", cx - 5f, cy + 6f, p) }
                 }
                 2 -> { p.style = Paint.Style.FILL; if (act) { cv.drawRect(cx - 13f, cy - 15f, cx - 4f, cy + 15f, p); cv.drawRect(cx + 4f, cy - 15f, cx + 13f, cy + 15f, p) } else cv.drawPath(Path().apply { moveTo(cx - 10f, cy - 16f); lineTo(cx + 16f, cy); lineTo(cx - 10f, cy + 16f); close() }, p) }
                 5 -> { p.style = Paint.Style.FILL; cv.drawRect(cx - 15f, cy - 12f, cx - 10f, cy + 12f, p); cv.drawPath(Path().apply { moveTo(cx + 13f, cy - 12f); lineTo(cx - 6f, cy); lineTo(cx + 13f, cy + 12f); close() }, p) }
