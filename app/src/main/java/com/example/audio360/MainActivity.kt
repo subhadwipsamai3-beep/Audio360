@@ -197,7 +197,8 @@ class MainActivity : Activity() {
         if (idx in playlist.indices) prepareSongAt(idx, autoStart = true)
     }
 
-    private fun prepareSongAt(idx: Int, autoStart: Boolean) {
+       private fun prepareSongAt(idx: Int, autoStart: Boolean) {
+        if (idx !in playlist.indices) return
         curIdx = idx
         val file = playlist[idx]
         wheelView.playingIndex = idx
@@ -206,38 +207,59 @@ class MainActivity : Activity() {
         tvSong.isSelected = true
 
         hnd.removeCallbacks(tick)
-        mp?.stop(); mp?.release()
-        mp = MediaPlayer().apply {
-            setDataSource(file.absolutePath)
-            prepare()
-            isLooping = false
-            setOnCompletionListener {
-                if (playlist.size > 1) {
-                    val next = (curIdx + 1) % playlist.size
-                    if (next == 0 && !rep) pausePlayback() else playAtIndex(next)
-                } else if (rep) {
-                    seekTo(0); sb.progress = 0; tvCur.text = "00:00"; start(); syncIsland()
-                } else {
-                    pausePlayback()
+        val oldMp = mp
+        mp = null
+        try { oldMp?.stop() } catch (_: Exception) {}
+        try { oldMp?.release() } catch (_: Exception) {}
+
+        try {
+            val newMp = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                prepare()
+                isLooping = false
+                setOnCompletionListener {
+                    if (playlist.size > 1) {
+                        val next = (curIdx + 1) % playlist.size
+                        if (next == 0 && !rep) pausePlayback() else playAtIndex(next)
+                    } else if (rep) {
+                        try { seekTo(0); sb.progress = 0; tvCur.text = "00:00"; start(); syncIsland() } catch (_: Exception) {}
+                    } else {
+                        pausePlayback()
+                    }
                 }
             }
+            mp = newMp
+            sb.max = newMp.duration; sb.isEnabled = true; sb.progress = 0
+            tvTot.text = fmt(newMp.duration); tvCur.text = "00:00"
+            if (autoStart) startPlayback() else pausePlayback()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Cannot play this file", Toast.LENGTH_SHORT).show()
         }
-        sb.max = mp!!.duration; sb.isEnabled = true; sb.progress = 0
-        tvTot.text = fmt(mp!!.duration); tvCur.text = "00:00"
-        if (autoStart) startPlayback() else pausePlayback()
     }
 
     private fun startPlayback() {
-        mp?.let {
-            if (!it.isPlaying) {
-                IslandHelper.requestFocus(this) { runOnUiThread { pausePlayback() } }
-                it.start()
+        try {
+            mp?.let {
+                if (!it.isPlaying) {
+                    IslandHelper.requestFocus(this) { runOnUiThread { pausePlayback() } }
+                    it.start()
+                }
+                bPlay.act = true; bPlay.invalidate()
+                wheelView.playingIndex = curIdx; wheelView.isPlayingCurrent = true; wheelView.invalidate()
+                hnd.post(tick); syncIsland()
             }
-            bPlay.act = true; bPlay.invalidate()
-            wheelView.playingIndex = curIdx; wheelView.isPlayingCurrent = true; wheelView.invalidate()
-            hnd.post(tick); syncIsland()
-        }
+        } catch (_: Exception) {}
     }
+
+    private fun pausePlayback() {
+        try {
+            mp?.let { if (it.isPlaying) it.pause() }
+            bPlay.act = false; bPlay.invalidate()
+            wheelView.isPlayingCurrent = false; wheelView.invalidate()
+            hnd.removeCallbacks(tick); syncIsland()
+        } catch (_: Exception) {}
+    }
+
 
     private fun pausePlayback() {
         mp?.let { if (it.isPlaying) it.pause() }
