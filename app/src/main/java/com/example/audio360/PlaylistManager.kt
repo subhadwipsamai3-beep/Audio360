@@ -12,14 +12,29 @@ object PlaylistManager {
         return dir
     }
 
+    fun installSampleIfFirstLaunch(ctx: Context) {
+        val prefs = ctx.getSharedPreferences("audio360_prefs", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("sample_installed", false)) return
+        try {
+            val rawId = ctx.resources.getIdentifier("sample_8d", "raw", ctx.packageName)
+            if (rawId != 0) {
+                val dest = File(getPlaylistDir(ctx), "Demo_360_8D_Experience.m4a")
+                ctx.resources.openRawResource(rawId).use { input ->
+                    FileOutputStream(dest).use { output -> input.copyTo(output) }
+                }
+            }
+            prefs.edit().putBoolean("sample_installed", true).apply()
+        } catch (_: Exception) {}
+    }
+
     fun getAllSongs(ctx: Context): List<File> {
-        return getPlaylistDir(ctx).listFiles()?.filter { it.extension == "m4a" || it.extension == "wav" }?.sortedBy { it.lastModified() } ?: emptyList()
+        return getPlaylistDir(ctx).listFiles()?.filter { it.extension == "m4a" || it.extension == "wav" || it.extension == "mp3" }?.sortedBy { it.lastModified() } ?: emptyList()
     }
 
     fun saveSongToDownloads(ctx: Context, srcFile: File): Boolean {
         return try {
             val fName = "${srcFile.nameWithoutExtension}_360_8D.${srcFile.extension}"
-            val mime = if (srcFile.extension == "m4a") "audio/mp4" else "audio/wav"
+            val mime = if (srcFile.extension == "m4a") "audio/mp4" else "audio/mpeg"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val cv = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, fName)
