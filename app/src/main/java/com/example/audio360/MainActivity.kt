@@ -36,7 +36,7 @@ class MainActivity : Activity() {
     @Volatile private var cancel = false
     private val hnd = Handler(Looper.getMainLooper())
 
-    external fun convertTo360(inP: String, outP: String): Boolean
+    external fun processPcmInRam(pcmArray: ByteArray):Boolean
     external fun requestStop()
 
     private val tick = object : Runnable {
@@ -280,46 +280,62 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun convertBatch(uris: List<Uri>) {
+       private fun convertBatch(uris: List<Uri>) {
         cancel = false
         bConv.isEnabled = false; bConv.alpha = 0.42f; bStop.isEnabled = true; bStop.alpha = 1f
-        Thread {
-            var added = 0
-            for (i in uris.indices) {
-                if (cancel) break
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val doneCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val firstPlayed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        for (i in uris.indices) {
+            pool.execute {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                if (cancel) return@execute
                 val u = uris[i]
                 val name = IslandHelper.getSongName(this, u)
-                runOnUiThread { tvSt.text = "● Compressing (${i + 1}/${uris.size}): $name" }
-                val fIn = File(cacheDir, "in.wav"); val fOut = File(cacheDir, "out.wav")
-                val ok = !cancel && toWav(u, fIn) && !cancel && convertTo360(fIn.absolutePath, fOut.absolutePath)
-                fIn.delete()
-                if (ok && !cancel) {
-                    PlaylistManager.addCompressedSong(this, fOut, name)
-                    added++
-                } else fOut.delete()
+                runOnUiThread { tvSt.text = "● Fast 8D (${doneCount.get() + 1}/${uris.size}): $name" }
+
+                val decoded = decodeToPcmRam(u)
+                if (decoded != null && !cancel && processPcmInRam(decoded.first) && !cancel) {
+                    val safeName = name.replace(Regex("[^a-zA-Z0-9 _-]"), "").trim().ifEmpty { "Spatial_8D" }
+                    var dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}.m4a")
+                    var c = 1
+                    synchronized(this) { while (dest.exists()) { dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}_$c.m4a"); c++ } }
+
+                    if (AudioCompressor.pcmToM4a(decoded.first, decoded.second, dest) { cancel }) {
+                        val finished = doneCount.incrementAndGet()
+                        runOnUiThread {
+                            refreshPlaylist()
+                            if (firstPlayed.compareAndSet(false, true)) playAtIndex(playlist.size - 1)
+                            if (finished == uris.size) {
+                                bConv.isEnabled = true; bConv.alpha = 1f; bStop.isEnabled = false; bStop.alpha = 0.42f
+                                Toast.makeText(this, "$finished song(s) ready!", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    } else dest.delete()
+                }
+                if (cancel || doneCount.get() == uris.size) {
+                    runOnUiThread {
+                        bConv.isEnabled = true; bConv.alpha = 1f; bStop.isEnabled = false; bStop.alpha = 0.42f
+                        if (cancel) tvSt.text = "● Conversion stopped"
+                    }
+                }
             }
-            runOnUiThread {
-                bConv.isEnabled = true; bConv.alpha = 1f; bStop.isEnabled = false; bStop.alpha = 0.42f
-                refreshPlaylist()
-                if (added > 0) {
-                    playAtIndex(playlist.size - 1)
-                    Toast.makeText(this, "$added song(s) saved (Light M4A)!", Toast.LENGTH_SHORT).show()
-                } else if (cancel) tvSt.text = "● Conversion stopped"
-            }
-        }.start()
+        }
+        pool.shutdown()
     }
 
-    private fun toWav(u: Uri, out: File): Boolean {
+    private fun decodeToPcmRam(u: Uri): Pair<ByteArray, Int>? {
         return try {
             val ex = MediaExtractor().apply { setDataSource(this@MainActivity, u, null) }
             var idx = -1; var fmt: MediaFormat? = null
             for (i in 0 until ex.trackCount) { val f = ex.getTrackFormat(i); if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) { idx = i; fmt = f; break } }
             ex.selectTrack(idx); var rt = fmt!!.getInteger(MediaFormat.KEY_SAMPLE_RATE); var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             val cd = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).apply { configure(fmt, null, null, 0); start() }
-            val pcm = ByteArrayOutputStream(); val inf = MediaCodec.BufferInfo(); var eos = false
+            val pcm = ByteArrayOutputStream(4 * 1024 * 1024); val inf = MediaCodec.BufferInfo(); var eos = false
             while (!cancel) {
-                if (!eos) { val i = cd.dequeueInputBuffer(10000); if (i >= 0) { val sz = ex.readSampleData(cd.getInputBuffer(i)!!, 0); if (sz < 0) { cd.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); eos = true } else { cd.queueInputBuffer(i, 0, sz, ex.sampleTime, 0); ex.advance() } } }
-                val o = cd.dequeueOutputBuffer(inf, 10000)
+                if (!eos) { val i = cd.dequeueInputBuffer(1000); if (i >= 0) { val sz = ex.readSampleData(cd.getInputBuffer(i)!!, 0); if (sz < 0) { cd.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); eos = true } else { cd.queueInputBuffer(i, 0, sz, ex.sampleTime, 0); ex.advance() } } }
+                val o = cd.dequeueOutputBuffer(inf, 1000)
                 if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { rt = cd.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = cd.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }
                 else if (o >= 0) {
                     val b = cd.getOutputBuffer(o)!!; val ck = ByteArray(inf.size); b.get(ck); b.clear()
@@ -327,16 +343,11 @@ class MainActivity : Activity() {
                     cd.releaseOutputBuffer(o, false); if ((inf.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
                 }
             }
-            cd.stop(); cd.release(); ex.release(); if (cancel) return false
-            val dt = pcm.toByteArray()
-            val hd = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-                put("RIFF".toByteArray()); putInt(dt.size + 36); put("WAVEfmt ".toByteArray()); putInt(16)
-                putShort(1); putShort(2); putInt(rt); putInt(rt * 4); putShort(4); putShort(16)
-                put("data".toByteArray()); putInt(dt.size)
-            }
-            FileOutputStream(out).use { it.write(hd.array()); it.write(dt) }; true
-        } catch (e: Exception) { false }
+            cd.stop(); cd.release(); ex.release()
+            if (cancel) null else Pair(pcm.toByteArray(), rt)
+        } catch (e: Exception) { null }
     }
+
 
     private fun fmt(ms: Int): String = String.format("%02d:%02d", (ms / 1000) / 60, (ms / 1000) % 60)
     override fun onDestroy() { super.onDestroy(); stopAndClearPlayer(); cacheDir.listFiles()?.forEach { it.delete() } }
