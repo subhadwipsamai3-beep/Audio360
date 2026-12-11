@@ -10,7 +10,7 @@ import android.graphics.drawable.GradientDrawable
 import android.media.*
 import android.net.Uri
 import android.os.*
-import android.text.TextUtilsare 
+import android.text.TextUtils 
 import android.view.*
 import android.widget.*
 import java.io.*
