@@ -314,6 +314,47 @@ class MainActivity : Activity() {
             if (uris.isNotEmpty()) convertBatch(uris)
         }
     }
+        private fun convertBatch(uris: List<Uri>) {
+        cancel = false
+        bConv.isEnabled = false; bConv.alpha = 0.42f; bStop.isEnabled = true; bStop.alpha = 1f
+        Thread {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            var added = 0
+            for (i in uris.indices) {
+                if (cancel) break
+                val u = uris[i]
+                val name = IslandHelper.getSongName(this, u)
+                runOnUiThread { tvSt.text = "● Converting (${i + 1}/${uris.size}): $name" }
+
+                reset8DEngine()
+                val safeName = name.replace(Regex("[^a-zA-Z0-9 _-]"), "").trim().ifEmpty { "Spatial_8D" }
+                var dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}.m4a")
+                var c = 1
+                while (dest.exists()) { dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}_$c.m4a"); c++ }
+
+                val ok = AudioCompressor.convertUriDirectToM4a(this, u, dest, { cancel }) { chunk, len ->
+                    processChunkInRam(chunk, len)
+                }
+
+                if (ok && !cancel) {
+                    added++
+                    runOnUiThread {
+                        refreshPlaylist()
+                        if (added == 1) playAtIndex(playlist.size - 1)
+                    }
+                } else {
+                    dest.delete()
+                }
+            }
+            runOnUiThread {
+                bConv.isEnabled = true; bConv.alpha = 1f; bStop.isEnabled = false; bStop.alpha = 0.42f
+                refreshPlaylist()
+                if (added > 0) Toast.makeText(this, "$added song(s) converted safely!", Toast.LENGTH_SHORT).show()
+                else if (cancel) tvSt.text = "● Conversion stopped"
+            }
+        }.start()
+    }
+
 
 
 
