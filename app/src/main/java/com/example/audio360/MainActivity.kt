@@ -315,50 +315,6 @@ class MainActivity : Activity() {
         }
     }
 
-       private fun convertBatch(uris: List<Uri>) {
-        cancel = false
-        bConv.isEnabled = false; bConv.alpha = 0.42f; bStop.isEnabled = true; bStop.alpha = 1f
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
-        val doneCount = java.util.concurrent.atomic.AtomicInteger(0)
-        val firstPlayed = java.util.concurrent.atomic.AtomicBoolean(false)
-
-        for (i in uris.indices) {
-            pool.execute {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-                if (cancel) return@execute
-                val u = uris[i]
-                val name = IslandHelper.getSongName(this, u)
-                runOnUiThread { tvSt.text = "● Fast 8D (${doneCount.get() + 1}/${uris.size}): $name" }
-
-                val decoded = decodeToPcmRam(u)
-                if (decoded != null && !cancel && processPcmInRam(decoded.first) && !cancel) {
-                    val safeName = name.replace(Regex("[^a-zA-Z0-9 _-]"), "").trim().ifEmpty { "Spatial_8D" }
-                    var dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}.m4a")
-                    var c = 1
-                    synchronized(this) { while (dest.exists()) { dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}_$c.m4a"); c++ } }
-
-                    if (AudioCompressor.pcmToM4a(decoded.first, decoded.second, dest) { cancel }) {
-                        val finished = doneCount.incrementAndGet()
-                        runOnUiThread {
-                            refreshPlaylist()
-                            if (firstPlayed.compareAndSet(false, true)) playAtIndex(playlist.size - 1)
-                            if (finished == uris.size) {
-                                bConv.isEnabled = true; bConv.alpha = 1f; bStop.isEnabled = false; bStop.alpha = 0.42f
-                                Toast.makeText(this, "$finished song(s) ready!", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    } else dest.delete()
-                }
-                if (cancel || doneCount.get() == uris.size) {
-                    runOnUiThread {
-                        bConv.isEnabled = true; bConv.alpha = 1f; bStop.isEnabled = false; bStop.alpha = 0.42f
-                        if (cancel) tvSt.text = "● Conversion stopped"
-                    }
-                }
-            }
-        }
-        pool.shutdown()
-    }
 
 
     private fun fmt(ms: Int): String = String.format("%02d:%02d", (ms / 1000) / 60, (ms / 1000) % 60)
