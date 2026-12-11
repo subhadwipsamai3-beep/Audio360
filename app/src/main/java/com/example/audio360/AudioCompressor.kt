@@ -3,6 +3,7 @@ package com.example.audio360
 import android.content.Context
 import android.media.*
 import android.net.Uri
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -13,6 +14,7 @@ object AudioCompressor {
         uri: Uri,
         outM4aFile: File,
         isCancelled: () -> Boolean,
+        onProgress: (Int) -> Unit,
         onChunkReady: (ByteArray, Int) -> Boolean
     ): Boolean {
         var ex: MediaExtractor? = null
@@ -31,18 +33,20 @@ object AudioCompressor {
             if (idx < 0 || inFmt == null) return false
             ex.selectTrack(idx)
 
+            val totalDurationUs = if (inFmt.containsKey(MediaFormat.KEY_DURATION)) inFmt.getLong(MediaFormat.KEY_DURATION) else 0L
             var rate = inFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var ch = inFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             dec = MediaCodec.createDecoderByType(inFmt.getString(MediaFormat.KEY_MIME)!!).apply { configure(inFmt, null, null, 0); start() }
 
             val decInfo = MediaCodec.BufferInfo(); val encInfo = MediaCodec.BufferInfo()
             var decEos = false; var trackIdx = -1; var ptsBytes = 0L
+            val batchBuffer = ByteArrayOutputStream(1048576)
 
             fun ensureEncoderStarted(sr: Int) {
                 if (enc != null) return
                 val encFmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sr, 2).apply {
                     setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 192000)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 320000)
                     setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 65536)
                 }
                 enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply { configure(encFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); start() }
@@ -70,17 +74,51 @@ object AudioCompressor {
                 return false
             }
 
+            fun flushBatchTo8DAndEncode(): Boolean {
+                if (batchBuffer.size() < 4) return true
+                val fullBytes = batchBuffer.toByteArray()
+                batchBuffer.reset()
+                val alignedLen = (fullBytes.size / 4) * 4
+                if (alignedLen > 0) {
+                    if (!onChunkReady(fullBytes, alignedLen)) return false
+                    var off = 0
+                    while (off < alignedLen && !isCancelled()) {
+                        drainEncoder(false)
+                        val eIn = enc!!.dequeueInputBuffer(5000)
+                        if (eIn >= 0) {
+                            val eb = enc!!.getInputBuffer(eIn)!!; eb.clear()
+                            val len = minOf(alignedLen - off, eb.remaining())
+                            eb.put(fullBytes, off, len)
+                            val pts = (ptsBytes * 1_000_000L) / (rate * 4L)
+                            enc!!.queueInputBuffer(eIn, 0, len, pts, 0)
+                            off += len; ptsBytes += len
+                        }
+                    }
+                }
+                if (fullBytes.size > alignedLen) {
+                    batchBuffer.write(fullBytes, alignedLen, fullBytes.size - alignedLen)
+                }
+                return !isCancelled()
+            }
+
             while (!isCancelled()) {
                 if (!decEos) {
-                    val inI = dec.dequeueInputBuffer(2000)
+                    val inI = dec.dequeueInputBuffer(1000)
                     if (inI >= 0) {
                         val sz = ex.readSampleData(dec.getInputBuffer(inI)!!, 0)
                         if (sz < 0) { dec.queueInputBuffer(inI, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); decEos = true }
-                        else { dec.queueInputBuffer(inI, 0, sz, ex.sampleTime, 0); ex.advance() }
+                        else {
+                            if (totalDurationUs > 0) {
+                                val pct = ((ex.sampleTime * 100L) / totalDurationUs).toInt().coerceIn(0, 99)
+                                onProgress(pct)
+                            }
+                            dec.queueInputBuffer(inI, 0, sz, ex.sampleTime, 0)
+                            ex.advance()
+                        }
                     }
                 }
 
-                val outI = dec.dequeueOutputBuffer(decInfo, 2000)
+                val outI = dec.dequeueOutputBuffer(decInfo, 1000)
                 if (outI == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     rate = dec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                     ch = dec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
@@ -90,32 +128,22 @@ object AudioCompressor {
                     val raw = ByteArray(decInfo.size); b.get(raw); b.clear()
                     dec.releaseOutputBuffer(outI, false)
 
-                    val stereoBytes = if (ch == 1) {
+                    if (ch == 1) {
                         val m = ShortArray(raw.size / 2)
                         ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(m)
                         val s = ByteBuffer.allocate(m.size * 4).order(ByteOrder.LITTLE_ENDIAN)
                         for (x in m) { s.putShort(x); s.putShort(x) }
-                        s.array()
-                    } else raw
+                        batchBuffer.write(s.array())
+                    } else {
+                        batchBuffer.write(raw)
+                    }
 
-                    if (stereoBytes.isNotEmpty()) {
-                        if (!onChunkReady(stereoBytes, stereoBytes.size)) return false
-                        var off = 0
-                        while (off < stereoBytes.size && !isCancelled()) {
-                            drainEncoder(false)
-                            val eIn = enc!!.dequeueInputBuffer(5000)
-                            if (eIn >= 0) {
-                                val eb = enc!!.getInputBuffer(eIn)!!; eb.clear()
-                                val len = minOf(stereoBytes.size - off, eb.remaining())
-                                eb.put(stereoBytes, off, len)
-                                val pts = (ptsBytes * 1_000_000L) / (rate * 4L)
-                                enc!!.queueInputBuffer(eIn, 0, len, pts, 0)
-                                off += len; ptsBytes += len
-                            }
-                        }
+                    if (batchBuffer.size() >= 1048576) {
+                        if (!flushBatchTo8DAndEncode()) return false
                     }
 
                     if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                        if (!flushBatchTo8DAndEncode()) return false
                         while (!isCancelled()) {
                             drainEncoder(false)
                             val eIn = enc!!.dequeueInputBuffer(5000)
@@ -125,6 +153,7 @@ object AudioCompressor {
                             }
                         }
                         drainEncoder(true)
+                        onProgress(100)
                         return !isCancelled() && muxStarted
                     }
                 }
