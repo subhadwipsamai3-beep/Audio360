@@ -16,6 +16,7 @@ class AudioService : Service() {
         var session: MediaSessionCompat? = null
         var onToggleAction: (() -> Unit)? = null
         var onStopAction: (() -> Unit)? = null
+        var onSeekAction: ((Long) -> Unit)? = null
 
         fun startOrUpdate(ctx: Context, title: String, playing: Boolean, dur: Long, pos: Long) {
             val intent = Intent(ctx, AudioService::class.java).apply {
@@ -46,6 +47,7 @@ class AudioService : Service() {
                     override fun onPlay() { onToggleAction?.invoke() }
                     override fun onPause() { onToggleAction?.invoke() }
                     override fun onStop() { onStopAction?.invoke() }
+                    override fun onSeekTo(p: Long) { onSeekAction?.invoke(p) }
                 })
                 isActive = true
             }
@@ -60,7 +62,7 @@ class AudioService : Service() {
 
         val st = if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
         session?.setPlaybackState(PlaybackStateCompat.Builder()
-            .setActions(PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_STOP)
+            .setActions(PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_STOP or PlaybackStateCompat.ACTION_SEEK_TO)
             .setState(st, pos, 1f).build())
 
         val togglePi = PendingIntent.getService(this, 1, Intent(this, AudioService::class.java).apply { action = "ACTION_TOGGLE" }, PendingIntent.FLAG_IMMUTABLE)
@@ -68,12 +70,9 @@ class AudioService : Service() {
         val iconRes = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
 
         val notif = NotificationCompat.Builder(this, "audio360_live")
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setLargeIcon(art)
-            .setContentTitle(title)
-            .setContentText("360° Spatial 8D Audio")
-            .setContentIntent(openPi)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSmallIcon(R.mipmap.ic_launcher).setLargeIcon(art)
+            .setContentTitle(title).setContentText("360° Spatial 8D Audio")
+            .setContentIntent(openPi).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(iconRes, if (playing) "Pause" else "Play", togglePi)
             .setOngoing(playing)
             .setStyle(MediaStyle().setMediaSession(session!!.sessionToken).setShowActionsInCompactView(0))
