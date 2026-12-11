@@ -22,25 +22,6 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Neon App Icon PNG
-        run: |
-          pip install pillow
-          python3 -c '
-          import os
-          from PIL import Image, ImageDraw
-          for d, sz in [("mipmap-xxxhdpi", 192), ("mipmap-xxhdpi", 144), ("mipmap-xhdpi", 96)]:
-              os.makedirs(f"app/src/main/res/{d}", exist_ok=True)
-              img = Image.new("RGBA", (sz, sz), (11, 15, 25, 255))
-              dr = ImageDraw.Draw(img)
-              m = int(sz * 0.12)
-              dr.ellipse([m, m, sz-m, sz-m], outline=(0, 229, 255, 255), width=max(3, sz//28))
-              hm = int(sz * 0.28)
-              dr.arc([hm, hm, sz-hm, sz-hm], 180, 360, fill=(255, 0, 127, 255), width=max(4, sz//22))
-              ew, eh = sz//10, sz//4
-              dr.rounded_rectangle([hm-ew//2, sz//2, hm+ew, sz//2+eh], radius=6, fill=(0, 229, 255, 255))
-              dr.rounded_rectangle([sz-hm-ew, sz//2, sz-hm+ew//2, sz//2+eh], radius=6, fill=(0, 229, 255, 255))
-              img.save(f"app/src/main/res/{d}/ic_launcher.png")
-          '
 
       - name: Install NDK 27 and CMake
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;27.0.12077973" "cmake;3.22.1"
