@@ -19,6 +19,7 @@ import kotlin.math.sin
 
 class MainActivity : Activity() {
     private lateinit var tvSt: TextView; private lateinit var tvSong: TextView
+    private lateinit var progBox: LinearLayout; private lateinit var progBar:ProgressBar;private lateinit var tvProgPct: TextView
     private lateinit var bConv: SideGlowBtn; private lateinit var bStop: SideGlowBtn
     private lateinit var wheelView: WheelPlaylistView
     private lateinit var bPrev: MiniBtn; private lateinit var bPlay: MiniBtn; private lateinit var bNext: MiniBtn
@@ -94,6 +95,25 @@ class MainActivity : Activity() {
             setOnClickListener { openRightDrawer() }
         }
         topBar.addView(titleBox); topBar.addView(btnDots)
+                progBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(16, 12, 16, 14)
+            background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 22f; setStroke(2, Color.parseColor("#38BDF8")) }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 12 }
+        }
+        tvProgPct = TextView(this).apply {
+            text = "Preparing 8D Engine... 0%"
+            textSize = 12.5f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#38BDF8"))
+            setPadding(0, 0, 0, 6)
+        }
+        progBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#F43F5E"))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#334155"))
+        }
+        progBox.addView(tvProgPct); progBox.addView(progBar)
+
 
         // আরও লম্বা ও চওড়া Convert ও Stop বাটন (height = 310)
         val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 6, 0, 16) }
@@ -316,9 +336,10 @@ class MainActivity : Activity() {
             if (uris.isNotEmpty()) convertBatch(uris)
         }
     }
-        private fun convertBatch(uris: List<Uri>) {
+           private fun convertBatch(uris: List<Uri>) {
         cancel = false
         bConv.isEnabled = false; bConv.alpha = 0.42f; bStop.isEnabled = true; bStop.alpha = 1f
+        progBox.visibility = View.VISIBLE; progBar.progress = 0
         Thread {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             var added = 0
@@ -326,7 +347,11 @@ class MainActivity : Activity() {
                 if (cancel) break
                 val u = uris[i]
                 val name = IslandHelper.getSongName(this, u)
-                runOnUiThread { tvSt.text = "● Converting (${i + 1}/${uris.size}): $name" }
+                runOnUiThread {
+                    tvSt.text = "● Processing (${i + 1}/${uris.size})"
+                    tvProgPct.text = "Song ${i + 1}/${uris.size}: $name (0%)"
+                    progBar.progress = 0
+                }
 
                 reset8DEngine()
                 val safeName = name.replace(Regex("[^a-zA-Z0-9 _-]"), "").trim().ifEmpty { "Spatial_8D" }
@@ -334,9 +359,11 @@ class MainActivity : Activity() {
                 var c = 1
                 while (dest.exists()) { dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}_$c.m4a"); c++ }
 
-                val ok = AudioCompressor.convertUriDirectToM4a(this, u, dest, { cancel }) { chunk, len ->
-                    processChunkInRam(chunk, len)
-                }
+                val ok = AudioCompressor.convertUriDirectToM4a(
+                    this, u, dest, { cancel },
+                    { pct -> runOnUiThread { progBar.progress = pct; tvProgPct.text = "Song ${i + 1}/${uris.size}: $name ($pct%)" } },
+                    { chunk, len -> processChunkInRam(chunk, len) }
+                )
 
                 if (ok && !cancel) {
                     added++
@@ -350,8 +377,9 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 bConv.isEnabled = true; bConv.alpha = 1f; bStop.isEnabled = false; bStop.alpha = 0.42f
+                progBox.visibility = View.GONE
                 refreshPlaylist()
-                if (added > 0) Toast.makeText(this, "$added song(s) converted safely!", Toast.LENGTH_SHORT).show()
+                if (added > 0) Toast.makeText(this, "$added song(s) ready in HD 8D!", Toast.LENGTH_SHORT).show()
                 else if (cancel) tvSt.text = "● Conversion stopped"
             }
         }.start()
