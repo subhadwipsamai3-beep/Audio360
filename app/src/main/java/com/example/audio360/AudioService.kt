@@ -15,6 +15,8 @@ class AudioService : Service() {
     companion object {
         var session: MediaSessionCompat? = null
         var onToggleAction: (() -> Unit)? = null
+        var onNextAction: (() -> Unit)? = null
+        var onPrevAction: (() -> Unit)? = null
         var onStopAction: (() -> Unit)? = null
         var onSeekAction: ((Long) -> Unit)? = null
 
@@ -29,7 +31,11 @@ class AudioService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "ACTION_TOGGLE") { onToggleAction?.invoke(); return START_NOT_STICKY }
+        when (intent?.action) {
+            "ACT_TOGGLE" -> { onToggleAction?.invoke(); return START_NOT_STICKY }
+            "ACT_NEXT" -> { onNextAction?.invoke(); return START_NOT_STICKY }
+            "ACT_PREV" -> { onPrevAction?.invoke(); return START_NOT_STICKY }
+        }
 
         val title = intent?.getStringExtra("title") ?: "360° Spatial 8D"
         val playing = intent?.getBooleanExtra("playing", false) ?: false
@@ -46,6 +52,8 @@ class AudioService : Service() {
                 setCallback(object : MediaSessionCompat.Callback() {
                     override fun onPlay() { onToggleAction?.invoke() }
                     override fun onPause() { onToggleAction?.invoke() }
+                    override fun onSkipToNext() { onNextAction?.invoke() }
+                    override fun onSkipToPrevious() { onPrevAction?.invoke() }
                     override fun onStop() { onStopAction?.invoke() }
                     override fun onSeekTo(p: Long) { onSeekAction?.invoke(p) }
                 })
@@ -62,10 +70,12 @@ class AudioService : Service() {
 
         val st = if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
         session?.setPlaybackState(PlaybackStateCompat.Builder()
-            .setActions(PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_STOP or PlaybackStateCompat.ACTION_SEEK_TO)
+            .setActions(PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or PlaybackStateCompat.ACTION_STOP or PlaybackStateCompat.ACTION_SEEK_TO)
             .setState(st, pos, 1f).build())
 
-        val togglePi = PendingIntent.getService(this, 1, Intent(this, AudioService::class.java).apply { action = "ACTION_TOGGLE" }, PendingIntent.FLAG_IMMUTABLE)
+        val prevPi = PendingIntent.getService(this, 1, Intent(this, AudioService::class.java).apply { action = "ACT_PREV" }, PendingIntent.FLAG_IMMUTABLE)
+        val togPi = PendingIntent.getService(this, 2, Intent(this, AudioService::class.java).apply { action = "ACT_TOGGLE" }, PendingIntent.FLAG_IMMUTABLE)
+        val nextPi = PendingIntent.getService(this, 3, Intent(this, AudioService::class.java).apply { action = "ACT_NEXT" }, PendingIntent.FLAG_IMMUTABLE)
         val openPi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val iconRes = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
 
@@ -73,9 +83,11 @@ class AudioService : Service() {
             .setSmallIcon(R.mipmap.ic_launcher).setLargeIcon(art)
             .setContentTitle(title).setContentText("360° Spatial 8D Audio")
             .setContentIntent(openPi).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .addAction(iconRes, if (playing) "Pause" else "Play", togglePi)
+            .addAction(android.R.drawable.ic_media_previous, "Prev", prevPi)
+            .addAction(iconRes, if (playing) "Pause" else "Play", togPi)
+            .addAction(android.R.drawable.ic_media_next, "Next", nextPi)
             .setOngoing(playing)
-            .setStyle(MediaStyle().setMediaSession(session!!.sessionToken).setShowActionsInCompactView(0))
+            .setStyle(MediaStyle().setMediaSession(session!!.sessionToken).setShowActionsInCompactView(0, 1, 2))
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(808, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
