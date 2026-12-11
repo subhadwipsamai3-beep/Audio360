@@ -108,7 +108,7 @@ class MainActivity : Activity() {
         bDel.setOnClickListener { clean(); tvSt.text = "●  Status: Idle"; tvSub.text = "Temp deleted"; Toast.makeText(this, "Deleted!", Toast.LENGTH_SHORT).show() }
         bDwn.setOnClickListener { fOut?.let { file -> val ok = IslandHelper.saveToDownloads(this, file, songTitle); Toast.makeText(this, if (ok) "Saved to Downloads!" else "Save failed!", Toast.LENGTH_SHORT).show() } }
         bPlay.setOnClickListener { togglePlay() }
-        bRep.setOnClickListener { rep = !rep; mp?.isLooping = rep; bRep.act = rep; bRep.invalidate(); Toast.makeText(this, if (rep) "Repeat: ON" else "One Time", Toast.LENGTH_SHORT).show() }
+        bRep.setOnClickListener { rep = !rep;bRep.act = rep; bRep.invalidate(); Toast.makeText(this, if (rep) "Repeat: ON" else "One Time", Toast.LENGTH_SHORT).show() }
         bMute.setOnClickListener { mute = !mute; val v = if (mute) 0f else 1f; mp?.setVolume(v, v); bMute.act = mute; bMute.invalidate() }
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { if (u) { mp?.seekTo(p); tvCur.text = fmt(p); syncIsland() } }
@@ -148,6 +148,14 @@ class MainActivity : Activity() {
 
     private fun syncIsland() {
         mp?.let {
+            AudioService.onSeekAction={ pos ->
+                runOnUiThread{
+                    mp?.seekTo(pos.toInt())
+                    sb.progress=pos.toInt()
+                    tvcur.text=fmt(pos.toInt())
+                    syncIsland()
+                }
+            }
             IslandHelper.updateOriginIsland(this, songTitle, it.isPlaying, it.duration.toLong(), it.currentPosition.toLong(),
                 { runOnUiThread { togglePlay() } },
                 { runOnUiThread { clean() } }
