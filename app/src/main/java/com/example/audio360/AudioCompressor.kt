@@ -46,7 +46,7 @@ object AudioCompressor {
                 if (enc != null) return
                 val encFmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sr, 2).apply {
                     setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 320000)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 160000)
                     setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 65536)
                 }
                 enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply { configure(encFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); start() }
@@ -125,18 +125,23 @@ object AudioCompressor {
                 } else if (outI >= 0) {
                     ensureEncoderStarted(rate)
                     val b = dec.getOutputBuffer(outI)!!
-                    val raw = ByteArray(decInfo.size); b.get(raw); b.clear()
-                    dec.releaseOutputBuffer(outI, false)
-
-                    if (ch == 1) {
-                        val m = ShortArray(raw.size / 2)
-                        ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(m)
-                        val s = ByteBuffer.allocate(m.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-                        for (x in m) { s.putShort(x); s.putShort(x) }
-                        batchBuffer.write(s.array())
-                    } else {
-                        batchBuffer.write(raw)
+                    if (decInfo.size > 0) {
+                        b.position(decInfo.offset)
+                        b.limit(decInfo.offset + decInfo.size)
+                        val raw = ByteArray(decInfo.size)
+                        b.get(raw)
+                        if (ch == 1) {
+                            val m = ShortArray(raw.size / 2)
+                            ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(m)
+                            val s = ByteBuffer.allocate(m.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+                            for (x in m) { s.putShort(x); s.putShort(x) }
+                            batchBuffer.write(s.array())
+                        } else {
+                            batchBuffer.write(raw)
+                        }
                     }
+                    b.clear()
+                    dec.releaseOutputBuffer(outI, false)
 
                     if (batchBuffer.size() >= 1048576) {
                         if (!flushBatchTo8DAndEncode()) return false
