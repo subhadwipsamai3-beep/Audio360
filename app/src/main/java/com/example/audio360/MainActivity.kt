@@ -10,7 +10,7 @@ import android.graphics.drawable.GradientDrawable
 import android.media.*
 import android.net.Uri
 import android.os.*
-import android.text.TextUtils
+import android.text.TextUtilsare 
 import android.view.*
 import android.widget.*
 import java.io.*
@@ -158,7 +158,7 @@ class MainActivity : Activity() {
         btnBar.addView(bRep); btnBar.addView(bPrev); btnBar.addView(bPlay); btnBar.addView(bNext); btnBar.addView(bList)
 
         ctrlCard.addView(seekRow); ctrlCard.addView(btnBar)
-        mainCol.addView(topBar); mainCol.addView(btnRow); mainCol.addView(wheelView); mainCol.addView(tvSong); mainCol.addView(ctrlCard)
+        mainCol.addView(topBar); mainCol.addView(progBox);mainCol.addView(btnRow); mainCol.addView(wheelView); mainCol.addView(tvSong); mainCol.addView(ctrlCard)
 
         drawerOverlay = FrameLayout(this).apply { setBackgroundColor(Color.argb(150, 0, 0, 0)); visibility = View.GONE; setOnClickListener { closeRightDrawer() } }
         drawerPanel = LinearLayout(this).apply {
@@ -336,54 +336,59 @@ class MainActivity : Activity() {
             if (uris.isNotEmpty()) convertBatch(uris)
         }
     }
-           private fun convertBatch(uris: List<Uri>) {
-        cancel = false
-        bConv.isEnabled = false; bConv.alpha = 0.42f; bStop.isEnabled = true; bStop.alpha = 1f
-        progBox.visibility = View.VISIBLE; progBar.progress = 0
-        Thread {
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            var added = 0
-            for (i in uris.indices) {
-                if (cancel) break
-                val u = uris[i]
-                val name = IslandHelper.getSongName(this, u)
-                runOnUiThread {
-                    tvSt.text = "● Processing (${i + 1}/${uris.size})"
-                    tvProgPct.text = "Song ${i + 1}/${uris.size}: $name (0%)"
-                    progBar.progress = 0
-                }
+      private fun convertBatch(uris: List<Uri>) {
+     cancel = false
+     bConv.isEnabled = false; bConv.alpha = 0.42f; bStop.isEnabled = true; bStop.alpha = 1f
+     progBox.visibility = View.VISIBLE; progBar.progress = 0
+     Thread {
+         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+         var added = 0
+         for (i in uris.indices) {
+             if (cancel) break
+             val u = uris[i]
+             val name = IslandHelper.getSongName(this, u)
+             runOnUiThread {
+                 tvSt.text = "● Processing (${i + 1}/${uris.size})"
+                 tvProgPct.text = "Song ${i + 1}/${uris.size}: $name (0%)"
+                 progBar.progress = 0
+             }
 
-                reset8DEngine()
-                val safeName = name.replace(Regex("[^a-zA-Z0-9 _-]"), "").trim().ifEmpty { "Spatial_8D" }
-                var dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}.m4a")
-                var c = 1
-                while (dest.exists()) { dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}_$c.m4a"); c++ }
+             reset8DEngine()
+             val safeName = name.replace(Regex("[^a-zA-Z0-9 _-]"), "").trim().ifEmpty { "Spatial_8D" }
+             var dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}.m4a")
+             var c = 1
+             while (dest.exists()) { dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}_$c.m4a"); c++ }
 
-                val ok = AudioCompressor.convertUriDirectToM4a(
-                    this, u, dest, { cancel },
-                    { pct -> runOnUiThread { progBar.progress = pct; tvProgPct.text = "Song ${i + 1}/${uris.size}: $name ($pct%)" } },
-                    { chunk, len -> processChunkInRam(chunk, len) }
-                )
+             val ok = AudioCompressor.convertUriDirectToM4a(
+                 this, u, dest, { cancel },
+                 { pct -> runOnUiThread { progBar.progress = pct; tvProgPct.text = "Song ${i + 1}/${uris.size}: $name ($pct%)" } },
+                 { chunk, len -> processChunkInRam(chunk, len) }
+             )
 
-                if (ok && !cancel) {
-                    added++
-                    runOnUiThread {
-                        refreshPlaylist()
-                        if (added == 1) playAtIndex(playlist.size - 1)
-                    }
-                } else {
-                    dest.delete()
-                }
-            }
-            runOnUiThread {
-                bConv.isEnabled = true; bConv.alpha = 1f; bStop.isEnabled = false; bStop.alpha = 0.42f
-                progBox.visibility = View.GONE
-                refreshPlaylist()
-                if (added > 0) Toast.makeText(this, "$added song(s) ready in HD 8D!", Toast.LENGTH_SHORT).show()
-                else if (cancel) tvSt.text = "● Conversion stopped"
-            }
-        }.start()
-    }
+             if (ok && !cancel) {
+                 added++
+                 runOnUiThread {
+                     val wasPlaying = try { mp?.isPlaying == true } catch (_: Exception) { false }
+                     val hadNoSong = (mp == null)
+                     refreshPlaylist()
+                     if (!wasPlaying && hadNoSong && added == 1) {
+                         playAtIndex(playlist.size - 1)
+                     }
+                 }
+             } else {
+                 dest.delete()
+             }
+         }
+         runOnUiThread {
+             bConv.isEnabled = true; bConv.alpha = 1f; bStop.isEnabled = false; bStop.alpha = 0.42f
+             progBox.visibility = View.GONE
+             refreshPlaylist()
+             if (added > 0) Toast.makeText(this, "$added song(s) added to playlist!", Toast.LENGTH_SHORT).show()
+             else if (cancel) tvSt.text = "● Conversion stopped"
+         }
+     }.start()
+ }
+     
 
 
 
