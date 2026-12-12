@@ -219,7 +219,7 @@ class OnlineSectionView(
             try {
                 // Uses open Piped/Invidious public search API
                 val encQ = URLEncoder.encode(q, "UTF-8")
-                val api = "https://kavin.rocks" + "/search?q=$encQ&filter=music_songs"
+                val api = "https://pipedapi."+"https://kavin.rocks" + "/search?q=$encQ&filter=music_songs"
                 val conn = (URL(api).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 6000; readTimeout = 6000
                     setRequestProperty("User-Agent", "Audio360-App")
