@@ -279,7 +279,7 @@ class OnlineSectionView(
         listResults.adapter = adapter
         searchSection.addView(searchRow); searchSection.addView(tvSearchStatus); searchSection.addView(listResults)
 
-        // Section B: Dedicated Paste Link UI -> Fetch Song Card -> Add Button
+        // Section B: Dedicated Paste Link UI (Initialize preview card BEFORE button listeners!)
         linkSection = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -293,6 +293,37 @@ class OnlineSectionView(
             textSize = 12.5f; setTextColor(Color.parseColor("#38BDF8"))
             gravity = Gravity.CENTER; setPadding(0, 8, 0, 14)
         }
+
+        linkPreviewCard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 24, 28, 24)
+            visibility = View.GONE
+            background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 40f; setStroke(2, Color.parseColor("#38BDF8")) }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 }
+        }
+        tvPreviewTitle = TextView(ctx).apply {
+            text = "Song Title"; textSize = 16f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE)
+            maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+        }
+        tvPreviewSub = TextView(ctx).apply {
+            text = "Channel • 03:45"; textSize = 12.5f; setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, 6, 0, 20)
+        }
+        val btnAddFetchedSong = Button(ctx).apply {
+            text = "+ Add to 8D Playlist"
+            setTextColor(Color.WHITE); textSize = 15f; setTypeface(null, Typeface.BOLD); isAllCaps = false
+            background = GradientDrawable().apply { setColor(Color.parseColor("#BE185D")); cornerRadius = 50f; setStroke(2, Color.parseColor("#F43F5E")) }
+            layoutParams = LinearLayout.LayoutParams(-1, 118)
+            setOnClickListener {
+                val track = fetchedLinkTrack
+                if (track != null && fetchedLinkAudioUrl.isNotEmpty()) {
+                    onConvertStreamUrl(track.title, fetchedLinkAudioUrl)
+                } else {
+                    Toast.makeText(ctx, "Fetch a valid song link first", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        linkPreviewCard.addView(tvPreviewTitle); linkPreviewCard.addView(tvPreviewSub); linkPreviewCard.addView(btnAddFetchedSong)
 
         etLink = EditText(ctx).apply {
             hint = "Paste YouTube link here..."
@@ -349,37 +380,6 @@ class OnlineSectionView(
             }
         }
         linkBtnRow.addView(btnPasteClip); linkBtnRow.addView(btnFindLink); linkBtnRow.addView(btnClearLink)
-
-        linkPreviewCard = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(28, 24, 28, 24)
-            visibility = View.GONE
-            background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 40f; setStroke(2, Color.parseColor("#38BDF8")) }
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 }
-        }
-        tvPreviewTitle = TextView(ctx).apply {
-            text = "Song Title"; textSize = 16f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE)
-            maxLines = 2; ellipsize = TextUtils.TruncateAt.END
-        }
-        tvPreviewSub = TextView(ctx).apply {
-            text = "Channel • 03:45"; textSize = 12.5f; setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 6, 0, 20)
-        }
-        val btnAddFetchedSong = Button(ctx).apply {
-            text = "+ Add to 8D Playlist"
-            setTextColor(Color.WHITE); textSize = 15f; setTypeface(null, Typeface.BOLD); isAllCaps = false
-            background = GradientDrawable().apply { setColor(Color.parseColor("#BE185D")); cornerRadius = 50f; setStroke(2, Color.parseColor("#F43F5E")) }
-            layoutParams = LinearLayout.LayoutParams(-1, 118)
-            setOnClickListener {
-                val track = fetchedLinkTrack
-                if (track != null && fetchedLinkAudioUrl.isNotEmpty()) {
-                    onConvertStreamUrl(track.title, fetchedLinkAudioUrl)
-                } else {
-                    Toast.makeText(ctx, "Fetch a valid song link first", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        linkPreviewCard.addView(tvPreviewTitle); linkPreviewCard.addView(tvPreviewSub); linkPreviewCard.addView(btnAddFetchedSong)
 
         linkSection.addView(etLink); linkSection.addView(linkBtnRow); linkSection.addView(tvLinkStatus); linkSection.addView(linkPreviewCard)
 
