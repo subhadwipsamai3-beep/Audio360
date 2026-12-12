@@ -7,21 +7,18 @@ import android.graphics.*
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
 import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.*
 import android.widget.*
-import java.io.File
 
 object SmartSongPicker {
     data class AudioItem(
         val uri: Uri,
         val title: String,
-        val folderTag: String,
+        val artist: String,
         val durationMs: Long,
         val sizeBytes: Long,
         var selected: Boolean = false
@@ -62,7 +59,7 @@ object SmartSongPicker {
         topRow.addView(tvTitle); topRow.addView(btnFilter)
 
         val searchBox = EditText(act).apply {
-            hint = "Search song in Downloads & Music..."
+            hint = "Search song name..."
             setHintTextColor(Color.parseColor("#64748B"))
             setTextColor(Color.WHITE); textSize = 14.5f; isSingleLine = true
             setPadding(30, 22, 30, 22)
@@ -71,7 +68,7 @@ object SmartSongPicker {
         }
 
         val tvCountInfo = TextView(act).apply {
-            text = "Scanning Downloads & Music..."
+            text = "Scanning device songs..."
             textSize = 12f; setTextColor(Color.parseColor("#94A3B8"))
             setPadding(8, 0, 8, 10)
         }
@@ -119,7 +116,7 @@ object SmartSongPicker {
                 val mb = String.format("%.1f MB", item.sizeBytes / (1024.0 * 1024.0))
                 val durStr = if (item.durationMs > 0) String.format("%02d:%02d • ", mins, secs) else ""
                 val tSub = TextView(act).apply {
-                    text = "$durStr$mb • ${item.folderTag}"
+                    text = "$durStr$mb • ${item.artist}"
                     textSize = 12f; setTextColor(Color.parseColor("#94A3B8"))
                     isSingleLine = true; ellipsize = TextUtils.TruncateAt.END; setPadding(0, 6, 0, 0)
                 }
@@ -152,6 +149,7 @@ object SmartSongPicker {
             filteredItems.clear()
             for (it in allItems) {
                 if (hideShort) {
+                    // Block short notification/meme sounds (< 45s OR < 700 KB)
                     if (it.durationMs in 1..44999L) continue
                     if (it.sizeBytes < 700_000L) continue
                 }
@@ -187,52 +185,12 @@ object SmartSongPicker {
 
         Thread {
             val temp = mutableListOf<AudioItem>()
-            val seenNames = HashSet<String>()
-            val audioExts = setOf("mp3", "m4a", "wav", "aac", "flac", "ogg")
-
-            // 1. Scan Direct Downloads Folder first (where user's songs live)
-            try {
-                val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                if (dlDir != null && dlDir.exists()) {
-                    dlDir.walkTopDown().maxDepth(3).forEach { f ->
-                        if (f.isFile && audioExts.contains(f.extension.lowercase())) {
-                            val cleanName = f.nameWithoutExtension
-                            if (seenNames.add(cleanName.lowercase())) {
-                                temp.add(AudioItem(Uri.fromFile(f), cleanName, "Downloads", 0L, f.length()))
-                            }
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
-
-            // 2. Scan MediaStore.Downloads (Android 10+)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                try {
-                    val dlCols = arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.SIZE)
-                    act.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, dlCols, null, null, "${MediaStore.Downloads.DATE_ADDED} DESC")?.use { cur ->
-                        val idCol = cur.getColumnIndexOrThrow(MediaStore.Downloads._ID)
-                        val dispCol = cur.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
-                        val szCol = cur.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
-                        while (cur.moveToNext()) {
-                            val disp = cur.getString(dispCol) ?: continue
-                            val ext = disp.substringAfterLast(".", "").lowercase()
-                            if (!audioExts.contains(ext)) continue
-                            val cleanName = disp.substringBeforeLast(".")
-                            if (seenNames.add(cleanName.lowercase())) {
-                                val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cur.getLong(idCol))
-                                temp.add(AudioItem(uri, cleanName, "Downloads", 0L, cur.getLong(szCol)))
-                            }
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-
-            // 3. Scan MediaStore.Audio.Media (Music & other folders)
             try {
                 val cols = arrayOf(
                     MediaStore.Audio.Media._ID,
                     MediaStore.Audio.Media.DISPLAY_NAME,
                     MediaStore.Audio.Media.TITLE,
+                    MediaStore.Audio.Media.ARTIST,
                     MediaStore.Audio.Media.DURATION,
                     MediaStore.Audio.Media.SIZE
                 )
@@ -240,20 +198,22 @@ object SmartSongPicker {
                     val idCol = cur.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                     val dispCol = cur.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
                     val titleCol = cur.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                    val artCol = cur.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                     val durCol = cur.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
                     val sizeCol = cur.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
                     while (cur.moveToNext()) {
+                        val id = cur.getLong(idCol)
                         val disp = cur.getString(dispCol) ?: ""
                         val rawTitle = cur.getString(titleCol) ?: ""
                         val cleanName = if (disp.isNotEmpty()) disp.substringBeforeLast(".") else rawTitle.ifEmpty { "Unknown Audio" }
-                        if (seenNames.add(cleanName.lowercase())) {
-                            val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cur.getLong(idCol))
-                            temp.add(AudioItem(uri, cleanName, "Music Library", cur.getLong(durCol), cur.getLong(sizeCol)))
-                        }
+                        val artist = cur.getString(artCol) ?: "Unknown"
+                        val dur = cur.getLong(durCol)
+                        val sz = cur.getLong(sizeCol)
+                        val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                        temp.add(AudioItem(uri, cleanName, artist, dur, sz))
                     }
                 }
             } catch (_: Exception) {}
-
             act.runOnUiThread {
                 allItems.clear()
                 allItems.addAll(temp)
