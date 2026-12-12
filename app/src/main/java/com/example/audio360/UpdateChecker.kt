@@ -9,7 +9,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object UpdateChecker {
-    const val CURRENT_VERSION = "v2.1.2"
+    const val CURRENT_VERSION = "v2.2.0"
     private val API_URL = "https://api."+"github.com"+"/repos/subhadwipsamai3-beep/Audio360/releases/latest"
 
     fun checkForUpdate(activity: Activity) {
