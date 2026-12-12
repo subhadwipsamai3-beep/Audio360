@@ -207,6 +207,7 @@ class MainActivity : Activity() {
         })
 
         refreshPlaylist()
+        UpdateChecker.checkForUpdate(this)
     }
     private fun openRightDrawer() {
         tvDrawerStorage.text = "Storage Used: ${PlaylistManager.getStorageUsedText(this)}"
