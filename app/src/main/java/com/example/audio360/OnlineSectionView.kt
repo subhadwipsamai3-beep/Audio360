@@ -43,16 +43,20 @@ class OnlineSectionView(
     private var activeMode = 0
     private var downX = 0f
 
-    // Multiple reliable open Piped API instances for automatic fallback
+    private val invidiousInstances = listOf(
+        "https://inv.nadeko." + "net",
+        "https://invidious.nerdvpn." + "de",
+        "https://yewtu." + "be",
+        "https://invidious.privacyredirect." + "com"
+    )
+
     private val pipedInstances = listOf(
         "https://pipedapi." + "kavin.rocks",
         "https://pipedapi." + "adminforge.de",
-        "https://pipedapi." + "smnz.de",
-        "https://api.piped." + "yt"
+        "https://pipedapi." + "smnz.de"
     )
 
     init {
-        // 1. Offline View (3D Frosted Crystal Broken Heart)
         offlineLayout = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -149,7 +153,6 @@ class OnlineSectionView(
         }
         offlineLayout.addView(brokenHeartView); offlineLayout.addView(tvOffTitle); offlineLayout.addView(tvOffSub); offlineLayout.addView(btnRetry)
 
-        // 2. Online Container with 2-Card Slider
         onlineLayout = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(4, 4, 4, 6)
@@ -212,7 +215,6 @@ class OnlineSectionView(
             }
         }.apply { layoutParams = LinearLayout.LayoutParams(-1, 138).apply { bottomMargin = 16 } }
 
-        // Section A: Search Song UI
         searchSection = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
@@ -284,7 +286,6 @@ class OnlineSectionView(
         listResults.adapter = adapter
         searchSection.addView(searchRow); searchSection.addView(tvSearchStatus); searchSection.addView(listResults)
 
-        // Section B: Dedicated Paste Link UI (Initialize tvLinkStatus BEFORE listeners!)
         linkSection = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -428,13 +429,37 @@ class OnlineSectionView(
             val found = mutableListOf<OnlineTrack>()
             val encQ = URLEncoder.encode(q, "UTF-8")
 
-            // Try multiple open servers until one succeeds
+            for (baseUrl in invidiousInstances) {
+                if (found.isNotEmpty()) break
+                try {
+                    val api = "$baseUrl/api/v1/search?q=$encQ&type=video"
+                    val conn = (URL(api).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 6000; readTimeout = 6000
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
+                    }
+                    if (conn.responseCode == 200) {
+                        val arr = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
+                        for (i in 0 until minOf(arr.length(), 18)) {
+                            val o = arr.getJSONObject(i)
+                            val title = o.optString("title", "Unknown")
+                            val author = o.optString("author", "Artist")
+                            val durSec = o.optInt("lengthSeconds", 0)
+                            val vid = o.optString("videoId", "")
+                            if (vid.isNotEmpty() && durSec >= 45) {
+                                val durStr = String.format("%02d:%02d", durSec / 60, durSec % 60)
+                                found.add(OnlineTrack(title, author, durStr, vid))
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
             for (baseUrl in pipedInstances) {
                 if (found.isNotEmpty()) break
                 try {
                     val api = "$baseUrl/search?q=$encQ&filter=all"
                     val conn = (URL(api).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 5000; readTimeout = 5000
+                        connectTimeout = 6000; readTimeout = 6000
                         setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
                     }
                     if (conn.responseCode == 200) {
@@ -442,13 +467,11 @@ class OnlineSectionView(
                         val items: JSONArray = json.optJSONArray("items") ?: JSONArray()
                         for (i in 0 until minOf(items.length(), 18)) {
                             val o = items.getJSONObject(i)
-                            val type = o.optString("type", "stream")
-                            if (type != "stream") continue
+                            if (o.optString("type", "stream") != "stream") continue
                             val title = o.optString("title", "Unknown")
                             val author = o.optString("uploaderName", "Artist")
                             val durSec = o.optInt("duration", 0)
-                            val urlPath = o.optString("url", "")
-                            val vid = urlPath.substringAfter("v=").substringBefore("&")
+                            val vid = o.optString("url", "").substringAfter("v=").substringBefore("&")
                             if (vid.isNotEmpty() && durSec >= 45) {
                                 val durStr = String.format("%02d:%02d", durSec / 60, durSec % 60)
                                 found.add(OnlineTrack(title, author, durStr, vid))
@@ -462,7 +485,7 @@ class OnlineSectionView(
                 results.clear()
                 results.addAll(found)
                 adapter.notifyDataSetChanged()
-                tvSearchStatus.text = if (found.isEmpty()) "No songs found (check internet or try Paste Link)." else "Found ${found.size} songs"
+                tvSearchStatus.text = if (found.isEmpty()) "No songs found (servers busy). Try Paste Link." else "Found ${found.size} songs"
             }
         }.start()
     }
@@ -475,19 +498,42 @@ class OnlineSectionView(
             var audioUrl = ""
             var finalTitle = knownTitle
 
+            for (baseUrl in invidiousInstances) {
+                if (audioUrl.isNotEmpty()) break
+                try {
+                    val api = "$baseUrl/api/v1/videos/$videoId"
+                    val conn = (URL(api).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 7000; readTimeout = 7000
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
+                    }
+                    if (conn.responseCode == 200) {
+                        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                        if (finalTitle.isEmpty()) finalTitle = json.optString("title", "Online_8D_Song")
+                        val formats = json.optJSONArray("adaptiveFormats") ?: JSONArray()
+                        for (i in 0 until formats.length()) {
+                            val f = formats.getJSONObject(i)
+                            val type = f.optString("type", "")
+                            val url = f.optString("url", "")
+                            if (url.isNotEmpty() && type.startsWith("audio/mp4")) {
+                                audioUrl = url
+                                break
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
             for (baseUrl in pipedInstances) {
                 if (audioUrl.isNotEmpty()) break
                 try {
                     val api = "$baseUrl/streams/$videoId"
                     val conn = (URL(api).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 6000; readTimeout = 6000
+                        connectTimeout = 7000; readTimeout = 7000
                         setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
                     }
                     if (conn.responseCode == 200) {
                         val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                        if (finalTitle.isEmpty()) {
-                            finalTitle = json.optString("title", "Online_8D_Song")
-                        }
+                        if (finalTitle.isEmpty()) finalTitle = json.optString("title", "Online_8D_Song")
                         val streams = json.optJSONArray("audioStreams") ?: JSONArray()
                         for (i in 0 until streams.length()) {
                             val s = streams.getJSONObject(i)
@@ -497,9 +543,6 @@ class OnlineSectionView(
                                 audioUrl = url
                                 break
                             }
-                        }
-                        if (audioUrl.isEmpty() && streams.length() > 0) {
-                            audioUrl = streams.getJSONObject(0).optString("url", "")
                         }
                     }
                 } catch (_: Exception) {}
@@ -511,7 +554,7 @@ class OnlineSectionView(
                     tvLinkStatus.text = "Converting '$finalTitle' to 8D..."
                     onConvertStreamUrl(finalTitle.ifEmpty { "Online_8D_Song" }, audioUrl)
                 } else {
-                    tvSearchStatus.text = "Server busy for this track. Try another."
+                    tvSearchStatus.text = "Could not extract audio stream. Try again."
                     tvLinkStatus.text = "Could not extract audio from this link. Try again."
                 }
             }
