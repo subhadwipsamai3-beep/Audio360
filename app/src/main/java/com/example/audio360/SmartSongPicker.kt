@@ -1,15 +1,18 @@
 package com.example.audio360
 
+import android.Manifest
 import android.app.Activity
 import android.app.Dialog
 import android.content.ContentUris
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.*
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -26,7 +29,20 @@ object SmartSongPicker {
         var selected: Boolean = false
     )
 
+    private fun hasAudioPermission(act: Activity): Boolean {
+        return if (Build.VERSION.SDK_INT >= 33) {
+            act.checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+        } else {
+            act.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
     fun show(act: Activity, onSongsChosen: (List<Uri>) -> Unit) {
+        if (!hasAudioPermission(act)) {
+            val perm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+            act.requestPermissions(arrayOf(perm), 202)
+        }
+
         val dlg = Dialog(act)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -85,6 +101,21 @@ object SmartSongPicker {
             text = "Scanning device songs..."
             textSize = 12f; setTextColor(Color.parseColor("#94A3B8"))
             setPadding(8, 0, 8, 10)
+        }
+
+        val btnGrantPerm = Button(act).apply {
+            text = "Grant Audio Permission"
+            setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD); isAllCaps = false
+            visibility = if (hasAudioPermission(act)) View.GONE else View.VISIBLE
+            background = GradientDrawable().apply { setColor(Color.parseColor("#1D4ED8")); cornerRadius = 44f; setStroke(2, Color.parseColor("#38BDF8")) }
+            layoutParams = LinearLayout.LayoutParams(-1, 110).apply { bottomMargin = 12 }
+            setOnClickListener {
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", act.packageName, null)
+                }
+                act.startActivity(intent)
+                dlg.dismiss()
+            }
         }
 
         val listView = ListView(act).apply {
@@ -171,7 +202,11 @@ object SmartSongPicker {
                 if (q.isNotEmpty() && !it.title.lowercase().contains(q)) continue
                 filteredItems.add(it)
             }
-            tvCountInfo.text = if (allItems.isEmpty()) "No songs found. Tap 'Folder' top-right." else "Showing ${filteredItems.size} songs"
+            tvCountInfo.text = when {
+                !hasAudioPermission(act) -> "Audio permission needed! Tap button below or 'Folder'."
+                allItems.isEmpty() -> "0 songs indexed. Tap 'Folder' top-right to browse."
+                else -> "Showing ${filteredItems.size} songs"
+            }
             adapter.notifyDataSetChanged()
         }
 
@@ -193,7 +228,7 @@ object SmartSongPicker {
             else { dlg.dismiss(); onSongsChosen(chosen) }
         }
 
-        root.addView(topRow); root.addView(searchBox); root.addView(tvCountInfo); root.addView(listView); root.addView(btnConvert)
+        root.addView(topRow); root.addView(searchBox); root.addView(tvCountInfo); root.addView(btnGrantPerm); root.addView(listView); root.addView(btnConvert)
         dlg.setContentView(root)
         dlg.window?.setLayout(dlgW, dlgH)
         dlg.show()
