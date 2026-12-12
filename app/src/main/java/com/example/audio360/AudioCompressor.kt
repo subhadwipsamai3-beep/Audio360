@@ -42,8 +42,7 @@ object AudioCompressor {
                 connectTimeout = 10000
                 readTimeout = 15000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip")
-                setRequestProperty("Range", "bytes=0-")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
             }
             val code = conn.responseCode
             if (code !in 200..299) return false
