@@ -72,7 +72,7 @@ object AudioCompressor {
 
             val decInfo = MediaCodec.BufferInfo(); val encInfo = MediaCodec.BufferInfo()
             var decEos = false; var trackIdx = -1; var ptsBytes = 0L
-            val batchBuffer = ByteArrayOutputStream(1048576)
+            val batchBuffer = ByteArrayOutputStream(65536)
 
             fun ensureEncoderStarted(sr: Int) {
                 if (enc != null) return
@@ -175,7 +175,7 @@ object AudioCompressor {
                     b.clear()
                     dec.releaseOutputBuffer(outI, false)
 
-                    if (batchBuffer.size() >= 1048576) {
+                    if (batchBuffer.size() >= 65536) {
                         if (!flushBatchTo8DAndEncode()) return false
                     }
 
