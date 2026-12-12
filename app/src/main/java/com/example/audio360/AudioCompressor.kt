@@ -39,19 +39,21 @@ object AudioCompressor {
         val tempDownload = File(outM4aFile.parentFile, "dl_${System.currentTimeMillis()}.m4a")
         return try {
             val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10000
-                readTimeout = 15000
+                connectTimeout = 8000
+                readTimeout = 12000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                setRequestProperty("Range", "bytes=0-")
             }
             val code = conn.responseCode
             if (code !in 200..299) return false
 
             val totalBytes = conn.contentLength.toLong()
             var downloaded = 0L
+            var lastReported = -1
             conn.inputStream.use { input ->
                 FileOutputStream(tempDownload).use { output ->
-                    val buf = ByteArray(16384)
+                    val buf = ByteArray(65536) // 64KB Turbo Network Buffer
                     while (!isCancelled()) {
                         val r = input.read(buf)
                         if (r <= 0) break
@@ -59,7 +61,10 @@ object AudioCompressor {
                         downloaded += r
                         if (totalBytes > 0) {
                             val dlPct = ((downloaded * 35L) / totalBytes).toInt().coerceIn(1, 35)
-                            onProgress(dlPct)
+                            if (dlPct != lastReported) {
+                                lastReported = dlPct
+                                onProgress(dlPct)
+                            }
                         }
                     }
                 }
@@ -102,26 +107,37 @@ object AudioCompressor {
             val totalDurationUs = if (inFmt.containsKey(MediaFormat.KEY_DURATION)) inFmt.getLong(MediaFormat.KEY_DURATION) else 0L
             var rate = inFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var ch = inFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            dec = MediaCodec.createDecoderByType(inFmt.getString(MediaFormat.KEY_MIME)!!).apply { configure(inFmt, null, null, 0); start() }
+            dec = MediaCodec.createDecoderByType(inFmt.getString(MediaFormat.KEY_MIME)!!).apply {
+                configure(inFmt, null, null, 0)
+                start()
+            }
 
             val decInfo = MediaCodec.BufferInfo(); val encInfo = MediaCodec.BufferInfo()
             var decEos = false; var trackIdx = -1; var ptsBytes = 0L
+            var lastPct = -1
+
+            // 16KB medium staging array reduces JNI call overhead by 4x without phase steps
+            val stageBuf = ByteArray(16384)
+            var stageLen = 0
 
             fun ensureEncoderStarted(sr: Int) {
                 if (enc != null) return
                 val encFmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sr, 2).apply {
                     setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 192000)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 160000)
                     setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 65536)
                 }
-                enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply { configure(encFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); start() }
+                enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
+                    configure(encFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    start()
+                }
                 mux = MediaMuxer(outM4aFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             }
 
             fun drainEncoder(waitEnd: Boolean): Boolean {
                 val e = enc ?: return false
                 while (!isCancelled()) {
-                    val eOut = e.dequeueOutputBuffer(encInfo, if (waitEnd) 5000 else 0)
+                    val eOut = e.dequeueOutputBuffer(encInfo, if (waitEnd) 2000 else 0)
                     if (eOut == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         if (!muxStarted) { trackIdx = mux!!.addTrack(e.outputFormat); mux!!.start(); muxStarted = true }
                     } else if (eOut >= 0) {
@@ -139,16 +155,38 @@ object AudioCompressor {
                 return false
             }
 
+            fun processAndEncode(data: ByteArray, lenBytes: Int): Boolean {
+                val aligned = (lenBytes / 4) * 4
+                if (aligned <= 0) return true
+                if (!onChunkReady(data, aligned)) return false
+                var off = 0
+                while (off < aligned && !isCancelled()) {
+                    drainEncoder(false)
+                    val eIn = enc!!.dequeueInputBuffer(2000)
+                    if (eIn >= 0) {
+                        val eb = enc!!.getInputBuffer(eIn)!!; eb.clear()
+                        val chunk = minOf(aligned - off, eb.remaining())
+                        eb.put(data, off, chunk)
+                        val pts = (ptsBytes * 1_000_000L) / (rate * 4L)
+                        enc!!.queueInputBuffer(eIn, 0, chunk, pts, 0)
+                        off += chunk; ptsBytes += chunk
+                    }
+                }
+                return !isCancelled()
+            }
+
             while (!isCancelled()) {
                 if (!decEos) {
-                    val inI = dec.dequeueInputBuffer(1000)
+                    val inI = dec.dequeueInputBuffer(0)
                     if (inI >= 0) {
                         val sz = ex.readSampleData(dec.getInputBuffer(inI)!!, 0)
-                        if (sz < 0) { dec.queueInputBuffer(inI, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); decEos = true }
-                        else {
+                        if (sz < 0) {
+                            dec.queueInputBuffer(inI, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            decEos = true
+                        } else {
                             if (totalDurationUs > 0) {
                                 val pct = ((ex.sampleTime * 100L) / totalDurationUs).toInt().coerceIn(0, 99)
-                                onProgress(pct)
+                                if (pct != lastPct) { lastPct = pct; onProgress(pct) }
                             }
                             dec.queueInputBuffer(inI, 0, sz, ex.sampleTime, 0)
                             ex.advance()
@@ -156,7 +194,7 @@ object AudioCompressor {
                     }
                 }
 
-                val outI = dec.dequeueOutputBuffer(decInfo, 1000)
+                val outI = dec.dequeueOutputBuffer(decInfo, 0)
                 if (outI == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     rate = dec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                     ch = dec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
@@ -178,21 +216,16 @@ object AudioCompressor {
                             raw
                         }
 
-                        val alignedLen = (stereoBytes.size / 4) * 4
-                        if (alignedLen > 0) {
-                            if (!onChunkReady(stereoBytes, alignedLen)) return false
-                            var off = 0
-                            while (off < alignedLen && !isCancelled()) {
-                                drainEncoder(false)
-                                val eIn = enc!!.dequeueInputBuffer(5000)
-                                if (eIn >= 0) {
-                                    val eb = enc!!.getInputBuffer(eIn)!!; eb.clear()
-                                    val len = minOf(alignedLen - off, eb.remaining())
-                                    eb.put(stereoBytes, off, len)
-                                    val pts = (ptsBytes * 1_000_000L) / (rate * 4L)
-                                    enc!!.queueInputBuffer(eIn, 0, len, pts, 0)
-                                    off += len; ptsBytes += len
-                                }
+                        var srcPos = 0
+                        while (srcPos < stereoBytes.size) {
+                            val space = stageBuf.size - stageLen
+                            val copyLen = minOf(space, stereoBytes.size - srcPos)
+                            System.arraycopy(stereoBytes, srcPos, stageBuf, stageLen, copyLen)
+                            stageLen += copyLen
+                            srcPos += copyLen
+                            if (stageLen == stageBuf.size) {
+                                if (!processAndEncode(stageBuf, stageLen)) return false
+                                stageLen = 0
                             }
                         }
                     }
@@ -200,9 +233,13 @@ object AudioCompressor {
                     dec.releaseOutputBuffer(outI, false)
 
                     if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                        if (stageLen > 0) {
+                            if (!processAndEncode(stageBuf, stageLen)) return false
+                            stageLen = 0
+                        }
                         while (!isCancelled()) {
                             drainEncoder(false)
-                            val eIn = enc!!.dequeueInputBuffer(5000)
+                            val eIn = enc!!.dequeueInputBuffer(2000)
                             if (eIn >= 0) {
                                 enc!!.queueInputBuffer(eIn, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 break
