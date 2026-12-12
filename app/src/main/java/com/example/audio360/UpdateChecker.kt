@@ -1,0 +1,62 @@
+package com.example.audio360
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+object UpdateChecker {
+    const val CURRENT_VERSION = "v2.1.0"
+    private const val API_URL = "https://github.com"
+
+    fun checkForUpdate(activity: Activity) {
+        Thread {
+            try {
+                val conn = (URL(API_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/vnd.github.v3+json")
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }
+                if (conn.responseCode == 200) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(body)
+                    val latestTag = json.optString("tag_name", CURRENT_VERSION)
+                    val releaseNotes = json.optString("body", "New improvements and bug fixes available.")
+                    val releaseUrl = json.optString("html_url", "https://github.com")
+
+                    var apkDownloadUrl = releaseUrl
+                    val assets = json.optJSONArray("assets")
+                    if (assets != null) {
+                        for (i in 0 until assets.length()) {
+                            val asset = assets.getJSONObject(i)
+                            val name = asset.optString("name", "")
+                            if (name.endsWith(".apk")) {
+                                apkDownloadUrl = asset.optString("browser_download_url", releaseUrl)
+                                break
+                            }
+                        }
+                    }
+
+                    if (latestTag.isNotEmpty() && latestTag != CURRENT_VERSION) {
+                        activity.runOnUiThread {
+                            if (!activity.isFinishing) {
+                                AlertDialog.Builder(activity)
+                                    .setTitle("New Update Available ($latestTag)")
+                                    .setMessage("What's new:\n$releaseNotes")
+                                    .setPositiveButton("Update Now") { _, _ ->
+                                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkDownloadUrl)))
+                                    }
+                                    .setNegativeButton("Later", null)
+                                    .show()
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }.start()
+    }
+}
