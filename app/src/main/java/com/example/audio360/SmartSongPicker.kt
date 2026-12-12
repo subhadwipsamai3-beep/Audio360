@@ -73,7 +73,7 @@ object SmartSongPicker {
         topRow.addView(tvTitle); topRow.addView(btnFilter); topRow.addView(btnBrowseSys)
 
         val searchBox = EditText(act).apply {
-            hint = "Search song name..."
+            hint = "Search song in Downloads & Music..."
             setHintTextColor(Color.parseColor("#64748B"))
             setTextColor(Color.WHITE); textSize = 14.5f; isSingleLine = true
             setPadding(30, 20, 30, 20)
@@ -82,7 +82,7 @@ object SmartSongPicker {
         }
 
         val tvCountInfo = TextView(act).apply {
-            text = "Scanning songs..."
+            text = "Scanning Downloads & Music..."
             textSize = 12f; setTextColor(Color.parseColor("#94A3B8"))
             setPadding(8, 0, 8, 10)
         }
@@ -166,7 +166,7 @@ object SmartSongPicker {
                     val fLow = it.folderTag.lowercase()
                     if (fLow.contains("notification") || fLow.contains("ringtone") || fLow.contains("alarm") || fLow.contains("voice")) continue
                     if (it.durationMs in 1..59999L) continue
-                    if (it.sizeBytes < 1_200_000L) continue
+                    if (it.sizeBytes in 1..1_200_000L) continue
                 }
                 if (q.isNotEmpty() && !it.title.lowercase().contains(q)) continue
                 filteredItems.add(it)
@@ -200,6 +200,55 @@ object SmartSongPicker {
 
         Thread {
             val temp = mutableListOf<AudioItem>()
+            val seenNames = HashSet<String>()
+
+            // 1. Scan MediaStore.Files (Finds downloaded .mp3/.m4a in Downloads folder on Vivo/Android 11+)
+            try {
+                val filesUri = MediaStore.Files.getContentUri("external")
+                val cols = mutableListOf(
+                    MediaStore.Files.FileColumns._ID,
+                    MediaStore.Files.FileColumns.DISPLAY_NAME,
+                    MediaStore.Files.FileColumns.TITLE,
+                    MediaStore.Files.FileColumns.SIZE,
+                    MediaStore.Files.FileColumns.MIME_TYPE
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cols.add(MediaStore.Files.FileColumns.RELATIVE_PATH)
+                    cols.add(MediaStore.Audio.Media.DURATION)
+                }
+
+                val selection = "${MediaStore.Files.FileColumns.MIME_TYPE} LIKE 'audio/%'"
+                act.contentResolver.query(
+                    filesUri,
+                    cols.toTypedArray(),
+                    selection,
+                    null,
+                    "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
+                )?.use { cur ->
+                    val idCol = cur.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                    val dispCol = cur.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                    val titleCol = cur.getColumnIndex(MediaStore.Files.FileColumns.TITLE)
+                    val sizeCol = cur.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                    val pathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) cur.getColumnIndex(MediaStore.Files.FileColumns.RELATIVE_PATH) else -1
+                    val durCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) cur.getColumnIndex(MediaStore.Audio.Media.DURATION) else -1
+
+                    while (cur.moveToNext()) {
+                        val id = cur.getLong(idCol)
+                        val disp = if (dispCol >= 0) (cur.getString(dispCol) ?: "") else ""
+                        val rawTitle = if (titleCol >= 0) (cur.getString(titleCol) ?: "") else ""
+                        val cleanName = if (disp.isNotEmpty()) disp.substringBeforeLast(".") else rawTitle.ifEmpty { "Unknown Audio" }
+                        if (!seenNames.add(cleanName.lowercase())) continue
+                        val sz = if (sizeCol >= 0) cur.getLong(sizeCol) else 0L
+                        val dur = if (durCol >= 0) cur.getLong(durCol) else 0L
+                        val relPath = if (pathCol >= 0) (cur.getString(pathCol) ?: "") else ""
+                        val folderName = relPath.trimEnd('/').substringAfterLast('/').ifEmpty { "Downloads" }
+                        val itemUri = ContentUris.withAppendedId(filesUri, id)
+                        temp.add(AudioItem(itemUri, cleanName, folderName, dur, sz))
+                    }
+                }
+            } catch (_: Exception) {}
+
+            // 2. Also Scan MediaStore.Audio.Media as backup
             try {
                 val cols = mutableListOf(
                     MediaStore.Audio.Media._ID,
@@ -208,9 +257,7 @@ object SmartSongPicker {
                     MediaStore.Audio.Media.DURATION,
                     MediaStore.Audio.Media.SIZE
                 )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    cols.add(MediaStore.Audio.Media.RELATIVE_PATH)
-                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) cols.add(MediaStore.Audio.Media.RELATIVE_PATH)
                 act.contentResolver.query(
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                     cols.toTypedArray(),
@@ -230,12 +277,13 @@ object SmartSongPicker {
                         val disp = cur.getString(dispCol) ?: ""
                         val rawTitle = cur.getString(titleCol) ?: ""
                         val cleanName = if (disp.isNotEmpty()) disp.substringBeforeLast(".") else rawTitle.ifEmpty { "Unknown Audio" }
+                        if (!seenNames.add(cleanName.lowercase())) continue
                         val dur = cur.getLong(durCol)
                         val sz = cur.getLong(sizeCol)
                         val relPath = if (pathCol >= 0) (cur.getString(pathCol) ?: "") else ""
                         val folderName = relPath.trimEnd('/').substringAfterLast('/').ifEmpty { "Music" }
-                        val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
-                        temp.add(AudioItem(uri, cleanName, folderName, dur, sz))
+                        val itemUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                        temp.add(AudioItem(itemUri, cleanName, folderName, dur, sz))
                     }
                 }
             } catch (_: Exception) {}
