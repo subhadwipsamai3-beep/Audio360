@@ -21,11 +21,23 @@ android {
         }
     }
 
+       signingConfigs {
+        fixedDebug {
+            storeFile file("audio360-key.jks")
+            storePassword "audio360pass"
+            keyAlias "audio360"
+            keyPassword "audio360pass"
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.fixedDebug
+        }
         release {
             minifyEnabled false
         }
     }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
