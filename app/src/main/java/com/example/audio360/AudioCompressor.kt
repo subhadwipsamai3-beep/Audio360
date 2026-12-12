@@ -1,265 +1,61 @@
-package com.example.audio360
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun solveStreamViaHiddenWebView(videoId: String, onStreamCaptured: (String?) -> Unit) {
+        mainHandler.post {
+            try {
+                hiddenWebView?.destroy()
+                var solved = false
+                val wv = WebView(context)
+                hiddenWebView = wv
 
-import android.content.Context
-import android.media.*
-import android.net.Uri
-import java.io.File
-import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+                wv.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    blockNetworkImage = true
+                    userAgentString = "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                }
 
-object AudioCompressor {
-    fun convertUriDirectToM4a(
-        ctx: Context,
-        uri: Uri,
-        outM4aFile: File,
-        isCancelled: () -> Boolean,
-        onProgress: (Int) -> Unit,
-        onChunkReady: (ByteArray, Int) -> Boolean
-    ): Boolean {
-        val ex = MediaExtractor()
-        return try {
-            ex.setDataSource(ctx, uri, null)
-            runExtractionPipeline(ex, outM4aFile, isCancelled, onProgress, onChunkReady)
-        } catch (_: Exception) {
-            try { ex.release() } catch (_: Exception) {}
-            false
+                val timeoutRunnable = Runnable {
+                    if (!solved) {
+                        solved = true
+                        try { wv.stopLoading(); wv.destroy() } catch (_: Exception) {}
+                        onStreamCaptured(null)
+                    }
+                }
+                mainHandler.postDelayed(timeoutRunnable, 14000)
+
+                wv.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                        val reqUrl = request?.url?.toString() ?: ""
+                        if (!solved && reqUrl.contains("googlevideo." + "com/videoplayback") &&
+                            (reqUrl.contains("mime=audio") || reqUrl.contains("itag=140") || reqUrl.contains("itag=251"))
+                        ) {
+                            solved = true
+                            mainHandler.removeCallbacks(timeoutRunnable)
+                            val cleanUrl = reqUrl
+                                .replace(Regex("&range=[0-9-]+"), "")
+                                .replace(Regex("&rn=[0-9]+"), "")
+                                .replace(Regex("&rbuf=[0-9]+"), "")
+                            mainHandler.post {
+                                try { wv.stopLoading(); wv.destroy() } catch (_: Exception) {}
+                                onStreamCaptured(cleanUrl)
+                            }
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        view?.evaluateJavascript(
+                            "(function(){setInterval(function(){var v=document.querySelector('video');if(v){v.muted=true;v.volume=0;}},50);var btn=document.querySelector('.ytp-large-play-button, button[aria-label*=\"Play\"]');if(btn)btn.click();})();",
+                            null
+                        )
+                    }
+                }
+
+                val mobileWatchUrl = "https://m.youtube." + "com/watch?v=$videoId"
+                wv.loadUrl(mobileWatchUrl)
+            } catch (_: Exception) {
+                onStreamCaptured(null)
+            }
         }
     }
-
-    fun convertUrlDirectToM4a(
-        streamUrl: String,
-        outM4aFile: File,
-        isCancelled: () -> Boolean,
-        onProgress: (Int) -> Unit,
-        onChunkReady: (ByteArray, Int) -> Boolean
-    ): Boolean {
-        val tempDownload = File(outM4aFile.parentFile, "dl_${System.currentTimeMillis()}.m4a")
-        return try {
-            val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8000
-                readTimeout = 12000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                setRequestProperty("Range", "bytes=0-")
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) return false
-
-            val totalBytes = conn.contentLength.toLong()
-            var downloaded = 0L
-            var lastReported = -1
-            conn.inputStream.use { input ->
-                FileOutputStream(tempDownload).use { output ->
-                    val buf = ByteArray(65536) // 64KB Turbo Network Buffer
-                    while (!isCancelled()) {
-                        val r = input.read(buf)
-                        if (r <= 0) break
-                        output.write(buf, 0, r)
-                        downloaded += r
-                        if (totalBytes > 0) {
-                            val dlPct = ((downloaded * 35L) / totalBytes).toInt().coerceIn(1, 35)
-                            if (dlPct != lastReported) {
-                                lastReported = dlPct
-                                onProgress(dlPct)
-                            }
-                        }
-                    }
-                }
-            }
-            if (isCancelled() || !tempDownload.exists() || tempDownload.length() < 4096) return false
-
-            val ex = MediaExtractor()
-            ex.setDataSource(tempDownload.absolutePath)
-            runExtractionPipeline(ex, outM4aFile, isCancelled, { p ->
-                onProgress(35 + (p * 65) / 100)
-            }, onChunkReady)
-        } catch (_: Exception) {
-            false
-        } finally {
-            tempDownload.delete()
-        }
-    }
-
-    private fun runExtractionPipeline(
-        ex: MediaExtractor,
-        outM4aFile: File,
-        isCancelled: () -> Boolean,
-        onProgress: (Int) -> Unit,
-        onChunkReady: (ByteArray, Int) -> Boolean
-    ): Boolean {
-        var dec: MediaCodec? = null
-        var enc: MediaCodec? = null
-        var mux: MediaMuxer? = null
-        var muxStarted = false
-
-        return try {
-            var idx = -1; var inFmt: MediaFormat? = null
-            for (i in 0 until ex.trackCount) {
-                val f = ex.getTrackFormat(i)
-                if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) { idx = i; inFmt = f; break }
-            }
-            if (idx < 0 || inFmt == null) return false
-            ex.selectTrack(idx)
-
-            val totalDurationUs = if (inFmt.containsKey(MediaFormat.KEY_DURATION)) inFmt.getLong(MediaFormat.KEY_DURATION) else 0L
-            var rate = inFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            var ch = inFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            dec = MediaCodec.createDecoderByType(inFmt.getString(MediaFormat.KEY_MIME)!!).apply {
-                configure(inFmt, null, null, 0)
-                start()
-            }
-
-            val decInfo = MediaCodec.BufferInfo(); val encInfo = MediaCodec.BufferInfo()
-            var decEos = false; var trackIdx = -1; var ptsBytes = 0L
-            var lastPct = -1
-
-            // 16KB medium staging array reduces JNI call overhead by 4x without phase steps
-            val stageBuf = ByteArray(16384)
-            var stageLen = 0
-
-            fun ensureEncoderStarted(sr: Int) {
-                if (enc != null) return
-                val encFmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sr, 2).apply {
-                    setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 160000)
-                    setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 65536)
-                }
-                enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
-                    configure(encFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                    start()
-                }
-                mux = MediaMuxer(outM4aFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            }
-
-            fun drainEncoder(waitEnd: Boolean): Boolean {
-                val e = enc ?: return false
-                while (!isCancelled()) {
-                    val eOut = e.dequeueOutputBuffer(encInfo, if (waitEnd) 2000 else 0)
-                    if (eOut == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        if (!muxStarted) { trackIdx = mux!!.addTrack(e.outputFormat); mux!!.start(); muxStarted = true }
-                    } else if (eOut >= 0) {
-                        val eb = e.getOutputBuffer(eOut)!!
-                        if ((encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && encInfo.size > 0 && muxStarted) {
-                            eb.position(encInfo.offset); eb.limit(encInfo.offset + encInfo.size)
-                            mux!!.writeSampleData(trackIdx, eb, encInfo)
-                        }
-                        e.releaseOutputBuffer(eOut, false)
-                        if ((encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return true
-                    } else {
-                        if (!waitEnd) break
-                    }
-                }
-                return false
-            }
-
-            fun processAndEncode(data: ByteArray, lenBytes: Int): Boolean {
-                val aligned = (lenBytes / 4) * 4
-                if (aligned <= 0) return true
-                if (!onChunkReady(data, aligned)) return false
-                var off = 0
-                while (off < aligned && !isCancelled()) {
-                    drainEncoder(false)
-                    val eIn = enc!!.dequeueInputBuffer(2000)
-                    if (eIn >= 0) {
-                        val eb = enc!!.getInputBuffer(eIn)!!; eb.clear()
-                        val chunk = minOf(aligned - off, eb.remaining())
-                        eb.put(data, off, chunk)
-                        val pts = (ptsBytes * 1_000_000L) / (rate * 4L)
-                        enc!!.queueInputBuffer(eIn, 0, chunk, pts, 0)
-                        off += chunk; ptsBytes += chunk
-                    }
-                }
-                return !isCancelled()
-            }
-
-            while (!isCancelled()) {
-                if (!decEos) {
-                    val inI = dec.dequeueInputBuffer(0)
-                    if (inI >= 0) {
-                        val sz = ex.readSampleData(dec.getInputBuffer(inI)!!, 0)
-                        if (sz < 0) {
-                            dec.queueInputBuffer(inI, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            decEos = true
-                        } else {
-                            if (totalDurationUs > 0) {
-                                val pct = ((ex.sampleTime * 100L) / totalDurationUs).toInt().coerceIn(0, 99)
-                                if (pct != lastPct) { lastPct = pct; onProgress(pct) }
-                            }
-                            dec.queueInputBuffer(inI, 0, sz, ex.sampleTime, 0)
-                            ex.advance()
-                        }
-                    }
-                }
-
-                val outI = dec.dequeueOutputBuffer(decInfo, 0)
-                if (outI == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    rate = dec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                    ch = dec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                } else if (outI >= 0) {
-                    ensureEncoderStarted(rate)
-                    val b = dec.getOutputBuffer(outI)!!
-                    if (decInfo.size > 0) {
-                        b.position(decInfo.offset)
-                        b.limit(decInfo.offset + decInfo.size)
-                        val raw = ByteArray(decInfo.size)
-                        b.get(raw)
-                        val stereoBytes = if (ch == 1) {
-                            val m = ShortArray(raw.size / 2)
-                            ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(m)
-                            val s = ByteBuffer.allocate(m.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-                            for (x in m) { s.putShort(x); s.putShort(x) }
-                            s.array()
-                        } else {
-                            raw
-                        }
-
-                        var srcPos = 0
-                        while (srcPos < stereoBytes.size) {
-                            val space = stageBuf.size - stageLen
-                            val copyLen = minOf(space, stereoBytes.size - srcPos)
-                            System.arraycopy(stereoBytes, srcPos, stageBuf, stageLen, copyLen)
-                            stageLen += copyLen
-                            srcPos += copyLen
-                            if (stageLen == stageBuf.size) {
-                                if (!processAndEncode(stageBuf, stageLen)) return false
-                                stageLen = 0
-                            }
-                        }
-                    }
-                    b.clear()
-                    dec.releaseOutputBuffer(outI, false)
-
-                    if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        if (stageLen > 0) {
-                            if (!processAndEncode(stageBuf, stageLen)) return false
-                            stageLen = 0
-                        }
-                        while (!isCancelled()) {
-                            drainEncoder(false)
-                            val eIn = enc!!.dequeueInputBuffer(2000)
-                            if (eIn >= 0) {
-                                enc!!.queueInputBuffer(eIn, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                break
-                            }
-                        }
-                        drainEncoder(true)
-                        onProgress(100)
-                        return !isCancelled() && muxStarted
-                    }
-                }
-                drainEncoder(false)
-            }
-            false
-        } catch (_: Exception) {
-            false
-        } finally {
-            try { dec?.stop(); dec?.release() } catch (_: Exception) {}
-            try { enc?.stop(); enc?.release() } catch (_: Exception) {}
-            try { ex.release() } catch (_: Exception) {}
-            try { if (muxStarted) { mux?.stop(); mux?.release() } } catch (_: Exception) {}
-        }
-    }
-}
