@@ -52,7 +52,7 @@ class MainActivity : Activity() {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.action == MotionEvent.ACTION_DOWN && ::auroraView.isInitialized) {
-            auroraView.spawnBurst(ev.rawX, ev.rawY)
+            auroraView.spawnBurst(ev.X, ev.Y)
         }
         return super.dispatchTouchEvent(ev)
     }
