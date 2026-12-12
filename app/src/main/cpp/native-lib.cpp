@@ -14,6 +14,8 @@ static int gItdIdx = 0;
 static int gRoomIdx = 0;
 static float gLpL = 0.0f;
 static float gLpR = 0.0f;
+static float gRevLpL = 0.0f;
+static float gRevLpR = 0.0f;
 
 static inline float cleanLimit(float x) {
     if (x > 0.94f) return 0.94f + 0.06f * std::tanh((x - 0.94f) * 3.0f);
@@ -38,6 +40,8 @@ Java_com_example_audio360_MainActivity_reset8DEngine(JNIEnv*, jobject) {
     gRoomIdx = 0;
     gLpL = 0.0f;
     gLpR = 0.0f;
+    gRevLpL = 0.0f;
+    gRevLpR = 0.0f;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -68,8 +72,8 @@ Java_com_example_audio360_MainActivity_processChunkInRam(
             return JNI_FALSE;
         }
 
-        float inL = (samples[i * 2] / 32768.0f) * 0.82f;
-        float inR = (samples[i * 2 + 1] / 32768.0f) * 0.82f;
+        float inL = (samples[i * 2] / 32768.0f) * 0.80f;
+        float inR = (samples[i * 2 + 1] / 32768.0f) * 0.80f;
         float mono = 0.5f * (inL + inR);
 
         gItdBufL[gItdIdx] = inL;
@@ -87,10 +91,10 @@ Java_com_example_audio360_MainActivity_processChunkInRam(
         float earInR = gItdBufR[(gItdIdx - delayR) & 63];
         gItdIdx = (gItdIdx + 1) & 63;
 
-        // Equal-Power 360 Panning + 22% Minimum Floor (Neither ear ever feels empty!)
+        // Equal-Power 360 Panning + 24% Ambient Ear Floor
         float angle = (pan + 1.0f) * 0.78539816f;
-        float gainL = 0.22f + 0.78f * std::cos(angle);
-        float gainR = 0.22f + 0.78f * std::sin(angle);
+        float gainL = 0.24f + 0.76f * std::cos(angle);
+        float gainR = 0.24f + 0.76f * std::sin(angle);
 
         float dryL = (earInL * 0.65f + mono * 0.35f) * gainL;
         float dryR = (earInR * 0.65f + mono * 0.35f) * gainR;
@@ -102,15 +106,24 @@ Java_com_example_audio360_MainActivity_processChunkInRam(
         float posL = dryL * (1.0f - 0.26f * backAmount) + gLpL * (0.26f * backAmount);
         float posR = dryR * (1.0f - 0.26f * backAmount) + gLpR * (0.26f * backAmount);
 
-        // Balanced, velvety hall echo (16% cross-reflection to keep both ears alive)
-        float echoL = gRoomBufR[(gRoomIdx - 3400) & 16383] * 0.14f + gRoomBufL[(gRoomIdx - 7200) & 16383] * 0.08f;
-        float echoR = gRoomBufL[(gRoomIdx - 3400) & 16383] * 0.14f + gRoomBufR[(gRoomIdx - 7200) & 16383] * 0.08f;
-        gRoomBufL[gRoomIdx] = posL + echoR * 0.20f;
-        gRoomBufR[gRoomIdx] = posR + echoL * 0.20f;
+        // Richer, Velvety Studio Hall Echo (3-Tap Cross-Reflection with Warm Smoothing)
+        float rawEchoL = gRoomBufR[(gRoomIdx - 3200) & 16383] * 0.21f
+                       + gRoomBufL[(gRoomIdx - 6800) & 16383] * 0.13f
+                       + gRoomBufR[(gRoomIdx - 11200) & 16383] * 0.07f;
+        float rawEchoR = gRoomBufL[(gRoomIdx - 3200) & 16383] * 0.21f
+                       + gRoomBufR[(gRoomIdx - 6800) & 16383] * 0.13f
+                       + gRoomBufL[(gRoomIdx - 11200) & 16383] * 0.07f;
+
+        // Soften echo tail so vocals stay crystal clear without harshness
+        gRevLpL += 0.55f * (rawEchoL - gRevLpL);
+        gRevLpR += 0.55f * (rawEchoR - gRevLpR);
+
+        gRoomBufL[gRoomIdx] = posL + gRevLpR * 0.24f;
+        gRoomBufR[gRoomIdx] = posR + gRevLpL * 0.24f;
         gRoomIdx = (gRoomIdx + 1) & 16383;
 
-        float outL = cleanLimit(posL + echoL);
-        float outR = cleanLimit(posR + echoR);
+        float outL = cleanLimit(posL + gRevLpL);
+        float outR = cleanLimit(posR + gRevLpR);
 
         samples[i * 2] = static_cast<int16_t>(std::clamp(outL * 32767.0f, -32767.0f, 32767.0f));
         samples[i * 2 + 1] = static_cast<int16_t>(std::clamp(outR * 32767.0f, -32767.0f, 32767.0f));
