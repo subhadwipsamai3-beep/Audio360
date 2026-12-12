@@ -36,15 +36,18 @@ object AudioCompressor {
         onProgress: (Int) -> Unit,
         onChunkReady: (ByteArray, Int) -> Boolean
     ): Boolean {
-        val tempDownload = File(outM4aFile.parentFile, "dl_${System.currentTimeMillis()}.tmp")
+        val tempDownload = File(outM4aFile.parentFile, "dl_${System.currentTimeMillis()}.m4a")
         return try {
             val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10000
                 readTimeout = 15000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
+                setRequestProperty("User-Agent", "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip")
+                setRequestProperty("Range", "bytes=0-")
             }
-            if (conn.responseCode !in 200..299) return false
+            val code = conn.responseCode
+            if (code !in 200..299) return false
+
             val totalBytes = conn.contentLength.toLong()
             var downloaded = 0L
             conn.inputStream.use { input ->
@@ -62,7 +65,7 @@ object AudioCompressor {
                     }
                 }
             }
-            if (isCancelled() || !tempDownload.exists() || tempDownload.length() < 2048) return false
+            if (isCancelled() || !tempDownload.exists() || tempDownload.length() < 4096) return false
 
             val ex = MediaExtractor()
             ex.setDataSource(tempDownload.absolutePath)
