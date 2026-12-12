@@ -9,7 +9,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object UpdateChecker {
-    const val CURRENT_VERSION = "v2.1.1"
+    const val CURRENT_VERSION = "v2.1.0"
     private val API_URL = "https://api."+"github.com"+"/repos/subhadwipsamai3-beep/Audio360/releases/latest"
 
     fun checkForUpdate(activity: Activity) {
@@ -18,6 +18,7 @@ object UpdateChecker {
                 val conn = (URL(API_URL).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     setRequestProperty("Accept", "application/vnd.github.v3+json")
+                    setRequestProperty("User-Agent", "Audio360-Android-App")
                     connectTimeout = 5000
                     readTimeout = 5000
                 }
