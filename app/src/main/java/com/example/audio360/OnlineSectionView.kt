@@ -13,9 +13,9 @@ import android.view.*
 import android.widget.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import kotlin.math.abs
 
 class OnlineSectionView(
@@ -39,22 +39,14 @@ class OnlineSectionView(
 
     private val etLink: EditText
     private val tvLinkStatus: TextView
+    private val linkPreviewCard: LinearLayout
+    private val tvPreviewTitle: TextView
+    private val tvPreviewSub: TextView
+    private var fetchedLinkTrack: OnlineTrack? = null
+    private var fetchedLinkAudioUrl: String = ""
 
     private var activeMode = 0
     private var downX = 0f
-
-    private val invidiousInstances = listOf(
-        "https://inv.nadeko." + "net",
-        "https://invidious.nerdvpn." + "de",
-        "https://yewtu." + "be",
-        "https://invidious.privacyredirect." + "com"
-    )
-
-    private val pipedInstances = listOf(
-        "https://pipedapi." + "kavin.rocks",
-        "https://pipedapi." + "adminforge.de",
-        "https://pipedapi." + "smnz.de"
-    )
 
     init {
         offlineLayout = LinearLayout(ctx).apply {
@@ -215,6 +207,7 @@ class OnlineSectionView(
             }
         }.apply { layoutParams = LinearLayout.LayoutParams(-1, 138).apply { bottomMargin = 16 } }
 
+        // Section A: Search Song UI
         searchSection = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
@@ -233,7 +226,7 @@ class OnlineSectionView(
             setTextColor(Color.WHITE); textSize = 13.5f; setTypeface(null, Typeface.BOLD); isAllCaps = false
             background = GradientDrawable().apply { setColor(Color.parseColor("#1D4ED8")); cornerRadius = 50f; setStroke(2, Color.parseColor("#38BDF8")) }
             layoutParams = LinearLayout.LayoutParams(170, 112)
-            setOnClickListener { performSearch(etQuery.text.toString().trim()) }
+            setOnClickListener { performDirectYouTubeSearch(etQuery.text.toString().trim()) }
         }
         searchRow.addView(etQuery); searchRow.addView(btnSearch)
 
@@ -277,7 +270,7 @@ class OnlineSectionView(
                     gravity = Gravity.CENTER; setPadding(26, 14, 26, 14)
                     background = GradientDrawable().apply { setColor(Color.parseColor("#1D4ED8")); cornerRadius = 40f; setStroke(1, Color.parseColor("#38BDF8")) }
                     layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = 14 }
-                    setOnClickListener { fetchVideoIdAndConvert(item.videoId, item.title) }
+                    setOnClickListener { directConvertFromSearch(item) }
                 }
                 row.addView(col); row.addView(btnAdd)
                 return row
@@ -286,52 +279,47 @@ class OnlineSectionView(
         listResults.adapter = adapter
         searchSection.addView(searchRow); searchSection.addView(tvSearchStatus); searchSection.addView(listResults)
 
+        // Section B: Dedicated Paste Link UI -> Fetch Song Card -> Add Button
         linkSection = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(16, 28, 16, 20)
+            setPadding(12, 16, 12, 16)
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         }
 
         tvLinkStatus = TextView(ctx).apply {
-            text = "Paste any YouTube song link to convert into ~4 MB 8D"
+            text = "Paste YouTube link to load song"
             textSize = 12.5f; setTextColor(Color.parseColor("#38BDF8"))
-            gravity = Gravity.CENTER
-        }
-
-        val tvLinkHead = TextView(ctx).apply {
-            text = "Paste YouTube Song Link"
-            textSize = 17f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER; setPadding(0, 0, 0, 18)
+            gravity = Gravity.CENTER; setPadding(0, 8, 0, 14)
         }
 
         etLink = EditText(ctx).apply {
-            hint = "https://youtu.be... or youtube.com..."
+            hint = "Paste YouTube link here..."
             setHintTextColor(Color.parseColor("#64748B"))
             setTextColor(Color.WHITE); textSize = 14f; isSingleLine = true
-            setPadding(30, 26, 30, 26)
+            setPadding(30, 24, 30, 24)
             background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 44f; setStroke(2, Color.parseColor("#475569")) }
-            layoutParams = LinearLayout.LayoutParams(-1, 122).apply { bottomMargin = 20 }
+            layoutParams = LinearLayout.LayoutParams(-1, 118).apply { bottomMargin = 16 }
         }
 
         val linkBtnRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 22 }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 16 }
         }
 
         val btnPasteClip = Button(ctx).apply {
-            text = "Paste Link"
+            text = "Paste"
             setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD); isAllCaps = false
             background = GradientDrawable().apply { setColor(Color.parseColor("#1E293B")); cornerRadius = 50f; setStroke(2, Color.parseColor("#38BDF8")) }
-            layoutParams = LinearLayout.LayoutParams(0, 114, 1f).apply { rightMargin = 10 }
+            layoutParams = LinearLayout.LayoutParams(0, 110, 1f).apply { rightMargin = 8 }
             setOnClickListener {
                 try {
                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     val clip = cm.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
                     if (clip.isNotEmpty()) {
                         etLink.setText(clip)
-                        tvLinkStatus.text = "Link pasted! Tap 'Convert & Add to 8D Playlist'"
+                        fetchSongPreviewFromLink(clip)
                     } else {
                         Toast.makeText(ctx, "Clipboard is empty", Toast.LENGTH_SHORT).show()
                     }
@@ -339,32 +327,61 @@ class OnlineSectionView(
             }
         }
 
+        val btnFindLink = Button(ctx).apply {
+            text = "Fetch Song"
+            setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD); isAllCaps = false
+            background = GradientDrawable().apply { setColor(Color.parseColor("#1D4ED8")); cornerRadius = 50f; setStroke(2, Color.parseColor("#60A5FA")) }
+            layoutParams = LinearLayout.LayoutParams(0, 110, 1.2f).apply { leftMargin = 8; rightMargin = 8 }
+            setOnClickListener { fetchSongPreviewFromLink(etLink.text.toString().trim()) }
+        }
+
         val btnClearLink = Button(ctx).apply {
             text = "Clear"
-            setTextColor(Color.parseColor("#94A3B8")); textSize = 14f; setTypeface(null, Typeface.BOLD); isAllCaps = false
+            setTextColor(Color.parseColor("#94A3B8")); textSize = 13.5f; setTypeface(null, Typeface.BOLD); isAllCaps = false
             background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 50f; setStroke(2, Color.parseColor("#334155")) }
-            layoutParams = LinearLayout.LayoutParams(210, 114).apply { leftMargin = 10 }
-            setOnClickListener { etLink.setText(""); tvLinkStatus.text = "Paste any YouTube song link above" }
-        }
-        linkBtnRow.addView(btnPasteClip); linkBtnRow.addView(btnClearLink)
-
-        val btnAddLinkToPlaylist = Button(ctx).apply {
-            text = "Convert & Add to 8D Playlist"
-            setTextColor(Color.WHITE); textSize = 15.5f; setTypeface(null, Typeface.BOLD); isAllCaps = false
-            background = GradientDrawable().apply { setColor(Color.parseColor("#BE185D")); cornerRadius = 54f; setStroke(2, Color.parseColor("#F43F5E")) }
-            layoutParams = LinearLayout.LayoutParams(-1, 126).apply { bottomMargin = 18 }
+            layoutParams = LinearLayout.LayoutParams(165, 110).apply { leftMargin = 8 }
             setOnClickListener {
-                val rawUrl = etLink.text.toString().trim()
-                val vid = extractVideoIdFromUrl(rawUrl)
-                if (vid.isEmpty()) {
-                    tvLinkStatus.text = "Invalid link! Paste a valid YouTube video/music URL."
+                etLink.setText("")
+                linkPreviewCard.visibility = View.GONE
+                fetchedLinkTrack = null
+                fetchedLinkAudioUrl = ""
+                tvLinkStatus.text = "Paste YouTube link to load song"
+            }
+        }
+        linkBtnRow.addView(btnPasteClip); linkBtnRow.addView(btnFindLink); linkBtnRow.addView(btnClearLink)
+
+        linkPreviewCard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 24, 28, 24)
+            visibility = View.GONE
+            background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 40f; setStroke(2, Color.parseColor("#38BDF8")) }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 }
+        }
+        tvPreviewTitle = TextView(ctx).apply {
+            text = "Song Title"; textSize = 16f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE)
+            maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+        }
+        tvPreviewSub = TextView(ctx).apply {
+            text = "Channel • 03:45"; textSize = 12.5f; setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, 6, 0, 20)
+        }
+        val btnAddFetchedSong = Button(ctx).apply {
+            text = "+ Add to 8D Playlist"
+            setTextColor(Color.WHITE); textSize = 15f; setTypeface(null, Typeface.BOLD); isAllCaps = false
+            background = GradientDrawable().apply { setColor(Color.parseColor("#BE185D")); cornerRadius = 50f; setStroke(2, Color.parseColor("#F43F5E")) }
+            layoutParams = LinearLayout.LayoutParams(-1, 118)
+            setOnClickListener {
+                val track = fetchedLinkTrack
+                if (track != null && fetchedLinkAudioUrl.isNotEmpty()) {
+                    onConvertStreamUrl(track.title, fetchedLinkAudioUrl)
                 } else {
-                    fetchVideoIdAndConvert(vid, "")
+                    Toast.makeText(ctx, "Fetch a valid song link first", Toast.LENGTH_SHORT).show()
                 }
             }
         }
+        linkPreviewCard.addView(tvPreviewTitle); linkPreviewCard.addView(tvPreviewSub); linkPreviewCard.addView(btnAddFetchedSong)
 
-        linkSection.addView(tvLinkHead); linkSection.addView(etLink); linkSection.addView(linkBtnRow); linkSection.addView(btnAddLinkToPlaylist); linkSection.addView(tvLinkStatus)
+        linkSection.addView(etLink); linkSection.addView(linkBtnRow); linkSection.addView(tvLinkStatus); linkSection.addView(linkPreviewCard)
 
         onlineLayout.addView(modeSliderView); onlineLayout.addView(searchSection); onlineLayout.addView(linkSection)
         addView(offlineLayout); addView(onlineLayout)
@@ -389,6 +406,7 @@ class OnlineSectionView(
             url.contains("youtu.be/") -> url.substringAfter("youtu.be/").substringBefore("?").substringBefore("&").substringBefore("/")
             url.contains("v=") -> url.substringAfter("v=").substringBefore("&").substringBefore("#")
             url.contains("/shorts/") -> url.substringAfter("/shorts/").substringBefore("?").substringBefore("&")
+            url.contains("/live/") -> url.substringAfter("/live/").substringBefore("?").substringBefore("&")
             url.length == 11 && !url.contains(" ") -> url
             else -> ""
         }
@@ -421,141 +439,175 @@ class OnlineSectionView(
         } catch (_: Exception) { true }
     }
 
-    private fun performSearch(q: String) {
+    private fun queryInnerTubeClient(videoId: String, clientName: String, clientVer: String, ua: String): Pair<OnlineTrack, String>? {
+        try {
+            val apiUrl = "https://www.youtube." + "com/youtubei/v1/player?prettyPrint=false"
+            val payload = JSONObject().apply {
+                put("videoId", videoId)
+                put("context", JSONObject().apply {
+                    put("client", JSONObject().apply {
+                        put("clientName", clientName)
+                        put("clientVersion", clientVer)
+                        put("hl", "en")
+                        put("gl", "IN")
+                    })
+                })
+            }
+
+            val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("User-Agent", ua)
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+
+            if (conn.responseCode == 200) {
+                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val vd = json.optJSONObject("videoDetails")
+                val title = vd?.optString("title", "YouTube_8D_Song") ?: "YouTube_8D_Song"
+                val author = vd?.optString("author", "YouTube Audio") ?: "YouTube Audio"
+                val durSec = vd?.optString("lengthSeconds", "0")?.toIntOrNull() ?: 0
+                val durStr = String.format("%02d:%02d", durSec / 60, durSec % 60)
+
+                val sd = json.optJSONObject("streamingData")
+                val adaptive = sd?.optJSONArray("adaptiveFormats") ?: JSONArray()
+                for (i in 0 until adaptive.length()) {
+                    val f = adaptive.getJSONObject(i)
+                    val mime = f.optString("mimeType", "")
+                    val url = f.optString("url", "")
+                    if (url.isNotEmpty() && mime.startsWith("audio/mp4")) {
+                        return Pair(OnlineTrack(title, author, durStr, videoId), url)
+                    }
+                }
+                val formats = sd?.optJSONArray("formats") ?: JSONArray()
+                for (i in 0 until formats.length()) {
+                    val f = formats.getJSONObject(i)
+                    val url = f.optString("url", "")
+                    if (url.isNotEmpty()) {
+                        return Pair(OnlineTrack(title, author, durStr, videoId), url)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return null
+    }
+
+    private fun fetchDirectYouTubeAudio(videoId: String): Pair<OnlineTrack, String>? {
+        return queryInnerTubeClient(
+            videoId,
+            "ANDROID_VR",
+            "1.56.21",
+            "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12; Quest 3) gzip"
+        ) ?: queryInnerTubeClient(
+            videoId,
+            "IOS",
+            "19.09.3",
+            "com.google.ios.youtube/19.09.3 (iPhone14,3; U; CPU iOS 15_6 like Mac OS X)"
+        ) ?: queryInnerTubeClient(
+            videoId,
+            "ANDROID_TESTSUITE",
+            "1.9",
+            "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip"
+        )
+    }
+
+    private fun fetchSongPreviewFromLink(rawUrl: String) {
+        if (!isOnline()) { checkNetworkAndRefresh(); return }
+        val vid = extractVideoIdFromUrl(rawUrl)
+        if (vid.isEmpty()) {
+            tvLinkStatus.text = "Invalid link! Paste a valid YouTube song URL."
+            linkPreviewCard.visibility = View.GONE
+            return
+        }
+        tvLinkStatus.text = "Loading song from YouTube..."
+        linkPreviewCard.visibility = View.GONE
+        Thread {
+            val res = fetchDirectYouTubeAudio(vid)
+            post {
+                if (res != null) {
+                    fetchedLinkTrack = res.first
+                    fetchedLinkAudioUrl = res.second
+                    tvPreviewTitle.text = res.first.title
+                    tvPreviewSub.text = "${res.first.durationText} • ${res.first.author}"
+                    tvLinkStatus.text = "Song loaded! Tap '+ Add to 8D Playlist'"
+                    linkPreviewCard.visibility = View.VISIBLE
+                } else {
+                    tvLinkStatus.text = "Could not load audio from this link. Try another."
+                }
+            }
+        }.start()
+    }
+
+    private fun performDirectYouTubeSearch(q: String) {
         if (q.isEmpty()) return
         if (!isOnline()) { checkNetworkAndRefresh(); return }
         tvSearchStatus.text = "Searching '$q'..."
         Thread {
             val found = mutableListOf<OnlineTrack>()
-            val encQ = URLEncoder.encode(q, "UTF-8")
+            try {
+                val apiUrl = "https://www.youtube." + "com/youtubei/v1/search?prettyPrint=false"
+                val payload = JSONObject().apply {
+                    put("query", q)
+                    put("context", JSONObject().apply {
+                        put("client", JSONObject().apply {
+                            put("clientName", "WEB")
+                            put("clientVersion", "2.20240501.01.00")
+                            put("hl", "en")
+                            put("gl", "IN")
+                        })
+                    })
+                }
+                val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
 
-            for (baseUrl in invidiousInstances) {
-                if (found.isNotEmpty()) break
-                try {
-                    val api = "$baseUrl/api/v1/search?q=$encQ&type=video"
-                    val conn = (URL(api).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 6000; readTimeout = 6000
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
+                if (conn.responseCode == 200) {
+                    val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                    val blocks = raw.split("\"videoRenderer\":{")
+                    val seen = HashSet<String>()
+                    for (idx in 1 until blocks.size) {
+                        val b = blocks[idx]
+                        val vid = Regex("\"videoId\":\"([a-zA-Z0-9_-]{11})\"").find(b)?.groupValues?.get(1) ?: continue
+                        if (!seen.add(vid)) continue
+                        val titleMatch = Regex("\"title\":\\{\"runs\":\\[\\{\"text\":\"([^\"]+)\"").find(b)
+                        val title = (titleMatch?.groupValues?.get(1) ?: "YouTube Song")
+                            .replace("\\u0026", "&").replace("\\\"", "\"")
+                        val durMatch = Regex("\"lengthText\":\\{\"accessibility\":\\{.*?\\},\"simpleText\":\"([0-9:]+)\"").find(b)
+                        val durStr = durMatch?.groupValues?.get(1) ?: "8D Ready"
+                        found.add(OnlineTrack(title, "YouTube Music", durStr, vid))
+                        if (found.size >= 15) break
                     }
-                    if (conn.responseCode == 200) {
-                        val arr = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
-                        for (i in 0 until minOf(arr.length(), 18)) {
-                            val o = arr.getJSONObject(i)
-                            val title = o.optString("title", "Unknown")
-                            val author = o.optString("author", "Artist")
-                            val durSec = o.optInt("lengthSeconds", 0)
-                            val vid = o.optString("videoId", "")
-                            if (vid.isNotEmpty() && durSec >= 45) {
-                                val durStr = String.format("%02d:%02d", durSec / 60, durSec % 60)
-                                found.add(OnlineTrack(title, author, durStr, vid))
-                            }
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-
-            for (baseUrl in pipedInstances) {
-                if (found.isNotEmpty()) break
-                try {
-                    val api = "$baseUrl/search?q=$encQ&filter=all"
-                    val conn = (URL(api).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 6000; readTimeout = 6000
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
-                    }
-                    if (conn.responseCode == 200) {
-                        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                        val items: JSONArray = json.optJSONArray("items") ?: JSONArray()
-                        for (i in 0 until minOf(items.length(), 18)) {
-                            val o = items.getJSONObject(i)
-                            if (o.optString("type", "stream") != "stream") continue
-                            val title = o.optString("title", "Unknown")
-                            val author = o.optString("uploaderName", "Artist")
-                            val durSec = o.optInt("duration", 0)
-                            val vid = o.optString("url", "").substringAfter("v=").substringBefore("&")
-                            if (vid.isNotEmpty() && durSec >= 45) {
-                                val durStr = String.format("%02d:%02d", durSec / 60, durSec % 60)
-                                found.add(OnlineTrack(title, author, durStr, vid))
-                            }
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
+                }
+            } catch (_: Exception) {}
 
             post {
                 results.clear()
                 results.addAll(found)
                 adapter.notifyDataSetChanged()
-                tvSearchStatus.text = if (found.isEmpty()) "No songs found (servers busy). Try Paste Link." else "Found ${found.size} songs"
+                tvSearchStatus.text = if (found.isEmpty()) "No songs found. Try Paste Link tab." else "Found ${found.size} songs"
             }
         }.start()
     }
 
-    private fun fetchVideoIdAndConvert(videoId: String, knownTitle: String) {
+    private fun directConvertFromSearch(track: OnlineTrack) {
         if (!isOnline()) { checkNetworkAndRefresh(); return }
-        tvSearchStatus.text = "Extracting audio stream..."
-        tvLinkStatus.text = "Extracting audio stream from link..."
+        tvSearchStatus.text = "Extracting '${track.title}'..."
         Thread {
-            var audioUrl = ""
-            var finalTitle = knownTitle
-
-            for (baseUrl in invidiousInstances) {
-                if (audioUrl.isNotEmpty()) break
-                try {
-                    val api = "$baseUrl/api/v1/videos/$videoId"
-                    val conn = (URL(api).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 7000; readTimeout = 7000
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
-                    }
-                    if (conn.responseCode == 200) {
-                        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                        if (finalTitle.isEmpty()) finalTitle = json.optString("title", "Online_8D_Song")
-                        val formats = json.optJSONArray("adaptiveFormats") ?: JSONArray()
-                        for (i in 0 until formats.length()) {
-                            val f = formats.getJSONObject(i)
-                            val type = f.optString("type", "")
-                            val url = f.optString("url", "")
-                            if (url.isNotEmpty() && type.startsWith("audio/mp4")) {
-                                audioUrl = url
-                                break
-                            }
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-
-            for (baseUrl in pipedInstances) {
-                if (audioUrl.isNotEmpty()) break
-                try {
-                    val api = "$baseUrl/streams/$videoId"
-                    val conn = (URL(api).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 7000; readTimeout = 7000
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
-                    }
-                    if (conn.responseCode == 200) {
-                        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                        if (finalTitle.isEmpty()) finalTitle = json.optString("title", "Online_8D_Song")
-                        val streams = json.optJSONArray("audioStreams") ?: JSONArray()
-                        for (i in 0 until streams.length()) {
-                            val s = streams.getJSONObject(i)
-                            val mime = s.optString("mimeType", "")
-                            val url = s.optString("url", "")
-                            if (url.isNotEmpty() && (mime.contains("mp4") || mime.contains("m4a"))) {
-                                audioUrl = url
-                                break
-                            }
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-
+            val res = fetchDirectYouTubeAudio(track.videoId)
             post {
-                if (audioUrl.isNotEmpty()) {
-                    tvSearchStatus.text = "Converting '$finalTitle' to 8D..."
-                    tvLinkStatus.text = "Converting '$finalTitle' to 8D..."
-                    onConvertStreamUrl(finalTitle.ifEmpty { "Online_8D_Song" }, audioUrl)
+                if (res != null) {
+                    tvSearchStatus.text = "Converting '${track.title}' to 8D..."
+                    onConvertStreamUrl(track.title, res.second)
                 } else {
-                    tvSearchStatus.text = "Could not extract audio stream. Try again."
-                    tvLinkStatus.text = "Could not extract audio from this link. Try again."
+                    tvSearchStatus.text = "Could not load stream. Try another song."
                 }
             }
         }.start()
