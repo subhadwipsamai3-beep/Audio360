@@ -141,9 +141,13 @@ class MainActivity : Activity() {
         btnRow.addView(bConv); btnRow.addView(bStop)
 
         wheelView = WheelPlaylistView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
-            onPlaySongAt = { idx -> if (idx == curIdx && mp?.isPlaying == true) pausePlayback() else playAtIndex(idx) }
-        }
+         layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+         onPlaySongAt = { idx ->
+             if (idx == curIdx && mp != null) togglePlay()
+             else playAtIndex(idx)
+         }
+     }
+
 
         tvSong = TextView(this).apply {
             text = "Select a song from playlist"; textSize = 14f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#38BDF8"))
@@ -345,16 +349,22 @@ class MainActivity : Activity() {
         } catch (_: Exception) {}
     }
 
-    private fun pausePlayback() {
-        try {
-            mp?.let { if (it.isPlaying) it.pause() }
-            bPlay.act = false; bPlay.invalidate()
-            wheelView.isPlayingCurrent = false; wheelView.invalidate()
-            hnd.removeCallbacks(tick); syncIsland()
-        } catch (_: Exception) {}
-    }
+     private fun pausePlayback() {
+     try {
+         mp?.let { if (it.isPlaying) it.pause() }
+     } catch (_: Exception) {}
+     bPlay.act = false; bPlay.invalidate()
+     wheelView.playingIndex = curIdx
+     wheelView.isPlayingCurrent = false; wheelView.invalidate()
+     hnd.removeCallbacks(tick); syncIsland()
+ }
 
-    private fun togglePlay() { mp?.let { if (it.isPlaying) pausePlayback() else startPlayback() } }
+ private fun togglePlay() {
+     val player = mp ?: return
+     val playingNow = try { player.isPlaying } catch (_: Exception) { false }
+     if (playingNow) pausePlayback() else startPlayback()
+ }
+
 
     private fun syncIsland() {
         val title = if (curIdx in playlist.indices) playlist[curIdx].nameWithoutExtension else "360° 8D"
