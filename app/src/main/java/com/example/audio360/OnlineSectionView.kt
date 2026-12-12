@@ -466,7 +466,6 @@ class OnlineSectionView(
         return Pair("YouTube_8D_Song", "YouTube Music")
     }
 
-    // Built-in Chrome WebView JS Solver & Network Interceptor (Solves poToken & cipher on-device!)
     @SuppressLint("SetJavaScriptEnabled")
     private fun solveStreamViaHiddenWebView(videoId: String, onStreamCaptured: (String?) -> Unit) {
         mainHandler.post {
@@ -480,6 +479,7 @@ class OnlineSectionView(
                     javaScriptEnabled = true
                     domStorageEnabled = true
                     mediaPlaybackRequiresUserGesture = false
+                    blockNetworkImage = true
                     userAgentString = "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
                 }
 
@@ -496,11 +496,14 @@ class OnlineSectionView(
                     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                         val reqUrl = request?.url?.toString() ?: ""
                         if (!solved && reqUrl.contains("googlevideo." + "com/videoplayback") &&
-                            (reqUrl.contains("mime=audio") || reqUrl.contains("itag=140") || reqUrl.contains("itag=251"))
+                            (reqUrl.contains("itag=140") || reqUrl.contains("mime=audio%2Fmp4") || reqUrl.contains("mime=audio/mp4"))
                         ) {
                             solved = true
                             mainHandler.removeCallbacks(timeoutRunnable)
-                            val cleanUrl = reqUrl.replace(Regex("&range=[0-9-]+"), "")
+                            val cleanUrl = reqUrl
+                                .replace(Regex("&range=[0-9-]+"), "")
+                                .replace(Regex("&rn=[0-9]+"), "")
+                                .replace(Regex("&rbuf=[0-9]+"), "")
                             mainHandler.post {
                                 try { wv.stopLoading(); wv.destroy() } catch (_: Exception) {}
                                 onStreamCaptured(cleanUrl)
@@ -511,7 +514,7 @@ class OnlineSectionView(
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         view?.evaluateJavascript(
-                            "(function(){var btn=document.querySelector('.ytp-large-play-button, button[aria-label*=\"Play\"]'); if(btn) btn.click(); var v=document.querySelector('video'); if(v){v.muted=true; v.play();}})();",
+                            "(function(){setInterval(function(){var v=document.querySelector('video');if(v){v.muted=true;v.volume=0;}},30);var btn=document.querySelector('.ytp-large-play-button, button[aria-label*=\"Play\"]');if(btn)btn.click();})();",
                             null
                         )
                     }
