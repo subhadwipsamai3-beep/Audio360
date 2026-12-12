@@ -17,14 +17,46 @@ object AudioCompressor {
         onProgress: (Int) -> Unit,
         onChunkReady: (ByteArray, Int) -> Boolean
     ): Boolean {
-        var ex: MediaExtractor? = null
+        val ex = MediaExtractor()
+        return try {
+            ex.setDataSource(ctx, uri, null)
+            runExtractionPipeline(ex, outM4aFile, isCancelled, onProgress, onChunkReady)
+        } catch (_: Exception) {
+            try { ex.release() } catch (_: Exception) {}
+            false
+        }
+    }
+
+    fun convertUrlDirectToM4a(
+        streamUrl: String,
+        outM4aFile: File,
+        isCancelled: () -> Boolean,
+        onProgress: (Int) -> Unit,
+        onChunkReady: (ByteArray, Int) -> Boolean
+    ): Boolean {
+        val ex = MediaExtractor()
+        return try {
+            ex.setDataSource(streamUrl, mapOf("User-Agent" to "Audio360-App"))
+            runExtractionPipeline(ex, outM4aFile, isCancelled, onProgress, onChunkReady)
+        } catch (_: Exception) {
+            try { ex.release() } catch (_: Exception) {}
+            false
+        }
+    }
+
+    private fun runExtractionPipeline(
+        ex: MediaExtractor,
+        outM4aFile: File,
+        isCancelled: () -> Boolean,
+        onProgress: (Int) -> Unit,
+        onChunkReady: (ByteArray, Int) -> Boolean
+    ): Boolean {
         var dec: MediaCodec? = null
         var enc: MediaCodec? = null
         var mux: MediaMuxer? = null
         var muxStarted = false
 
         return try {
-            ex = MediaExtractor().apply { setDataSource(ctx, uri, null) }
             var idx = -1; var inFmt: MediaFormat? = null
             for (i in 0 until ex.trackCount) {
                 val f = ex.getTrackFormat(i)
@@ -165,12 +197,12 @@ object AudioCompressor {
                 drainEncoder(false)
             }
             false
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         } finally {
             try { dec?.stop(); dec?.release() } catch (_: Exception) {}
             try { enc?.stop(); enc?.release() } catch (_: Exception) {}
-            try { ex?.release() } catch (_: Exception) {}
+            try { ex.release() } catch (_: Exception) {}
             try { if (muxStarted) { mux?.stop(); mux?.release() } } catch (_: Exception) {}
         }
     }
