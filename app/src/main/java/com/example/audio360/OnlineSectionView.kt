@@ -1,5 +1,6 @@
 package com.example.audio360
 
+import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.*
@@ -8,10 +9,12 @@ import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
 import android.view.*
+import android.webkit.*
 import android.widget.*
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -28,8 +31,7 @@ class OnlineSectionView(
         val title: String,
         val author: String,
         val durationText: String,
-        val videoId: String,
-        val directAudioUrl: String = ""
+        val videoId: String
     )
 
     private val offlineLayout: LinearLayout
@@ -54,26 +56,8 @@ class OnlineSectionView(
 
     private var activeMode = 0
     private var downX = 0f
-
-    private val invidiousNodes = listOf(
-        "https://inv.nadeko." + "net",
-        "https://invidious.nerdvpn." + "de",
-        "https://yewtu." + "be",
-        "https://invidious.privacyredirect." + "com"
-    )
-
-    private val pipedNodes = listOf(
-        "https://pipedapi." + "kavin.rocks",
-        "https://pipedapi." + "adminforge.de",
-        "https://pipedapi." + "smnz.de"
-    )
-
-    private val cobaltNodes = listOf(
-        "https://cobalt-api.meowing." + "de",
-        "https://cobalt-backend.canine." + "tools",
-        "https://cbl.bloat." + "cat",
-        "https://cobalt-api.kwiatekmiki." + "com"
-    )
+    private var hiddenWebView: WebView? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     init {
         offlineLayout = LinearLayout(ctx).apply {
@@ -479,145 +463,66 @@ class OnlineSectionView(
                 if (t.isNotEmpty()) return Pair(t, a)
             }
         } catch (_: Exception) {}
-        return Pair("", "YouTube Music")
+        return Pair("YouTube_8D_Song", "YouTube Music")
     }
 
-    // 4-Layer Signature-Bypass Extractor for Exact YouTube Video Audio (Never substitutes a wrong song!)
-    private fun bypassAndExtractExactYouTubeAudio(videoId: String, knownTitle: String, knownAuthor: String): Pair<OnlineTrack, String>? {
-        val meta = if (knownTitle.isEmpty()) fetchVideoMeta(videoId) else Pair(knownTitle, knownAuthor)
-        val realTitle = meta.first.ifEmpty { "YouTube_8D_Song" }
-        val realAuthor = meta.second.ifEmpty { "YouTube Music" }
-
-        // Layer 1: Direct YouTube Music / Embedded InnerTube Clients (Bypasses web cipher)
-        val clients = listOf(
-            Triple("ANDROID_MUSIC", "6.42.52", "com.google.android.apps.youtube.music/6.42.52 (Linux; U; Android 13; en_IN) gzip"),
-            Triple("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36"),
-            Triple("ANDROID_VR", "1.56.21", "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12; Quest 3) gzip"),
-            Triple("IOS", "19.09.3", "com.google.ios.youtube/19.09.3 (iPhone14,3; U; CPU iOS 15_6 like Mac OS X)")
-        )
-        for ((cName, cVer, ua) in clients) {
+    // Built-in Chrome WebView JS Solver & Network Interceptor (Solves poToken & cipher on-device!)
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun solveStreamViaHiddenWebView(videoId: String, onStreamCaptured: (String?) -> Unit) {
+        mainHandler.post {
             try {
-                val apiUrl = "https://www.youtube." + "com/youtubei/v1/player?prettyPrint=false"
-                val clientObj = JSONObject().apply {
-                    put("clientName", cName)
-                    put("clientVersion", cVer)
-                    put("hl", "en")
-                    put("gl", "IN")
+                hiddenWebView?.destroy()
+                var solved = false
+                val wv = WebView(context)
+                hiddenWebView = wv
+
+                wv.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    userAgentString = "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
                 }
-                val contextObj = JSONObject().apply {
-                    put("client", clientObj)
-                    if (cName.contains("EMBEDDED")) {
-                        put("thirdParty", JSONObject().apply {
-                            put("embedUrl", "https://www.youtube." + "com/")
-                        })
+
+                val timeoutRunnable = Runnable {
+                    if (!solved) {
+                        solved = true
+                        try { wv.stopLoading(); wv.destroy() } catch (_: Exception) {}
+                        onStreamCaptured(null)
                     }
                 }
-                val payload = JSONObject().apply {
-                    put("videoId", videoId)
-                    put("context", contextObj)
-                }
-                val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    connectTimeout = 5500; readTimeout = 5500
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("User-Agent", ua)
-                }
-                OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
-                if (conn.responseCode == 200) {
-                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                    val sd = json.optJSONObject("streamingData")
-                    val adaptive = sd?.optJSONArray("adaptiveFormats") ?: JSONArray()
-                    for (i in 0 until adaptive.length()) {
-                        val f = adaptive.getJSONObject(i)
-                        val mime = f.optString("mimeType", "")
-                        val url = f.optString("url", "")
-                        if (url.isNotEmpty() && mime.startsWith("audio/mp4")) {
-                            return Pair(OnlineTrack(realTitle, realAuthor, "Exact Match", videoId, url), url)
+                mainHandler.postDelayed(timeoutRunnable, 14000)
+
+                wv.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                        val reqUrl = request?.url?.toString() ?: ""
+                        if (!solved && reqUrl.contains("googlevideo." + "com/videoplayback") &&
+                            (reqUrl.contains("mime=audio") || reqUrl.contains("itag=140") || reqUrl.contains("itag=251"))
+                        ) {
+                            solved = true
+                            mainHandler.removeCallbacks(timeoutRunnable)
+                            val cleanUrl = reqUrl.replace(Regex("&range=[0-9-]+"), "")
+                            mainHandler.post {
+                                try { wv.stopLoading(); wv.destroy() } catch (_: Exception) {}
+                                onStreamCaptured(cleanUrl)
+                            }
                         }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        view?.evaluateJavascript(
+                            "(function(){var btn=document.querySelector('.ytp-large-play-button, button[aria-label*=\"Play\"]'); if(btn) btn.click(); var v=document.querySelector('video'); if(v){v.muted=true; v.play();}})();",
+                            null
+                        )
                     }
                 }
-            } catch (_: Exception) {}
-        }
 
-        // Layer 2: Server-Side Cipher Decryption via Invidious Nodes
-        for (base in invidiousNodes) {
-            try {
-                val api = "$base/api/v1/videos/$videoId?local=true"
-                val conn = (URL(api).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5500; readTimeout = 5500
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
-                }
-                if (conn.responseCode == 200) {
-                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                    val formats = json.optJSONArray("adaptiveFormats") ?: JSONArray()
-                    for (i in 0 until formats.length()) {
-                        val f = formats.getJSONObject(i)
-                        val type = f.optString("type", "")
-                        val url = f.optString("url", "")
-                        if (url.isNotEmpty() && type.startsWith("audio/mp4")) {
-                            val fullUrl = if (url.startsWith("/")) "$base$url" else url
-                            return Pair(OnlineTrack(realTitle, realAuthor, "Exact Match", videoId, fullUrl), fullUrl)
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
+                val mobileWatchUrl = "https://m.youtube." + "com/watch?v=$videoId"
+                wv.loadUrl(mobileWatchUrl)
+            } catch (_: Exception) {
+                onStreamCaptured(null)
+            }
         }
-
-        // Layer 3: Server-Side Cipher Decryption via Piped Nodes
-        for (base in pipedNodes) {
-            try {
-                val api = "$base/streams/$videoId"
-                val conn = (URL(api).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5500; readTimeout = 5500
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
-                }
-                if (conn.responseCode == 200) {
-                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                    val streams = json.optJSONArray("audioStreams") ?: JSONArray()
-                    for (i in 0 until streams.length()) {
-                        val s = streams.getJSONObject(i)
-                        val mime = s.optString("mimeType", "")
-                        val url = s.optString("url", "")
-                        if (url.isNotEmpty() && (mime.contains("mp4") || mime.contains("m4a"))) {
-                            return Pair(OnlineTrack(realTitle, realAuthor, "Exact Match", videoId, url), url)
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
-        // Layer 4: Cobalt v10 Direct Tunnel Bypass
-        val fullYtUrl = "https://www.youtube." + "com/watch?v=$videoId"
-        for (endpoint in cobaltNodes) {
-            try {
-                val payload = JSONObject().apply {
-                    put("url", fullYtUrl)
-                    put("downloadMode", "audio")
-                    put("audioFormat", "m4a")
-                    put("audioBitrate", "128")
-                }
-                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    connectTimeout = 5500; readTimeout = 6500
-                    setRequestProperty("Accept", "application/json")
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
-                }
-                OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
-                if (conn.responseCode == 200) {
-                    val resJson = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                    val status = resJson.optString("status", "")
-                    val streamUrl = resJson.optString("url", "")
-                    if ((status == "tunnel" || status == "redirect" || status == "stream") && streamUrl.isNotEmpty()) {
-                        return Pair(OnlineTrack(realTitle, realAuthor, "Exact Match", videoId, streamUrl), streamUrl)
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
-        return null
     }
 
     private fun fetchSongPreviewFromLink(rawUrl: String) {
@@ -628,20 +533,20 @@ class OnlineSectionView(
             linkPreviewCard.visibility = View.GONE
             return
         }
-        tvLinkStatus.text = "Unlocking exact song from YouTube..."
+        tvLinkStatus.text = "Solving YouTube stream on device (5-10s)..."
         linkPreviewCard.visibility = View.GONE
         Thread {
-            val resolved = bypassAndExtractExactYouTubeAudio(vid, "", "")
-            post {
-                if (resolved != null) {
-                    fetchedLinkTrack = resolved.first
-                    fetchedLinkAudioUrl = resolved.second
-                    tvPreviewTitle.text = resolved.first.title
-                    tvPreviewSub.text = "${resolved.first.author} • Exact YouTube Audio"
+            val (ytTitle, ytAuthor) = fetchVideoMeta(vid)
+            solveStreamViaHiddenWebView(vid) { streamUrl ->
+                if (streamUrl != null && streamUrl.isNotEmpty()) {
+                    fetchedLinkTrack = OnlineTrack(ytTitle, ytAuthor, "Exact Audio", vid)
+                    fetchedLinkAudioUrl = streamUrl
+                    tvPreviewTitle.text = ytTitle
+                    tvPreviewSub.text = "$ytAuthor • Exact YouTube Stream Ready"
                     tvLinkStatus.text = "Song unlocked! Tap '+ Add to 8D Playlist'"
                     linkPreviewCard.visibility = View.VISIBLE
                 } else {
-                    tvLinkStatus.text = "Servers busy unlocking this link. Tap 'Fetch Song' again."
+                    tvLinkStatus.text = "Could not capture audio stream. Try again."
                 }
             }
         }.start()
@@ -703,17 +608,14 @@ class OnlineSectionView(
 
     private fun directConvertFromSearch(track: OnlineTrack) {
         if (!isOnline()) { checkNetworkAndRefresh(); return }
-        tvSearchStatus.text = "Unlocking '${track.title}'..."
-        Thread {
-            val res = bypassAndExtractExactYouTubeAudio(track.videoId, track.title, track.author)
-            post {
-                if (res != null) {
-                    tvSearchStatus.text = "Converting '${track.title}' to 8D..."
-                    onConvertStreamUrl(track.title, res.second)
-                } else {
-                    tvSearchStatus.text = "Could not unlock stream right now. Tap '+ 8D' again."
-                }
+        tvSearchStatus.text = "Unlocking '${track.title}' on device..."
+        solveStreamViaHiddenWebView(track.videoId) { streamUrl ->
+            if (streamUrl != null && streamUrl.isNotEmpty()) {
+                tvSearchStatus.text = "Converting '${track.title}' to 8D..."
+                onConvertStreamUrl(track.title, streamUrl)
+            } else {
+                tvSearchStatus.text = "Stream timed out. Tap '+ 8D' again."
             }
-        }.start()
+        }
     }
 }
