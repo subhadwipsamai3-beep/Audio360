@@ -3,8 +3,6 @@ on: [push]
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 17
@@ -12,20 +10,12 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-      - name: Create Permanent Keystore Once
-        run: |
-          if [ ! -f app/audio360-key.jks ]; then
-            keytool -genkey -v -keystore app/audio360-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias audio360 -storepass audio360pass -keypass audio360pass -dname "CN=Audio360, OU=Dev, O=Audio360, L=Haldia, S=WB, C=IN"
-            git config user.name "github-actions"
-            git config user.email "actions@github.com"
-            git add app/audio360-key.jks
-            git commit -m "Add permanent signing keystore"
-            git push
-          fi
-      - name: Setup Gradle
+      - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
       - name: Build Signed Debug APK
-        run: chmod +x gradlew && ./gradlew assembleDebug
+        run: gradle assembleDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
