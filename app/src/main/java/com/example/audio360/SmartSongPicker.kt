@@ -3,10 +3,12 @@ package com.example.audio360
 import android.app.Activity
 import android.app.Dialog
 import android.content.ContentUris
+import android.content.Intent
 import android.graphics.*
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextUtils
@@ -18,7 +20,7 @@ object SmartSongPicker {
     data class AudioItem(
         val uri: Uri,
         val title: String,
-        val artist: String,
+        val folderTag: String,
         val durationMs: Long,
         val sizeBytes: Long,
         var selected: Boolean = false
@@ -31,13 +33,13 @@ object SmartSongPicker {
 
         val dm = act.resources.displayMetrics
         val dlgW = (dm.widthPixels * 0.95).toInt()
-        val dlgH = (dm.heightPixels * 0.78).toInt()
+        val dlgH = (dm.heightPixels * 0.80).toInt()
 
         val root = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(34, 36, 34, 32)
+            setPadding(34, 34, 34, 30)
             background = GradientDrawable().apply {
-                setColor(Color.argb(236, 13, 19, 36))
+                setColor(Color.argb(238, 13, 19, 36))
                 cornerRadius = 46f
                 setStroke(2, Color.argb(150, 56, 189, 248))
             }
@@ -46,29 +48,41 @@ object SmartSongPicker {
         val topRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val tvTitle = TextView(act).apply {
             text = "Select Songs"
-            textSize = 20f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE)
+            textSize = 19.5f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
-        var hideShort = true
+        var strictFilter = true
         val btnFilter = TextView(act).apply {
-            text = "Filter Short: ON"
-            textSize = 12f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#38BDF8"))
-            setPadding(22, 12, 22, 12)
+            text = "Filter Memes: ON"
+            textSize = 11.5f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#38BDF8"))
+            setPadding(20, 11, 20, 11)
             background = GradientDrawable().apply { setColor(Color.argb(70, 56, 189, 248)); cornerRadius = 32f; setStroke(1, Color.parseColor("#38BDF8")) }
         }
-        topRow.addView(tvTitle); topRow.addView(btnFilter)
+        val btnBrowseSys = TextView(act).apply {
+            text = "Folder"
+            textSize = 11.5f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE)
+            setPadding(20, 11, 20, 11)
+            background = GradientDrawable().apply { setColor(Color.parseColor("#1D4ED8")); cornerRadius = 32f }
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = 10 }
+            setOnClickListener {
+                dlg.dismiss()
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "audio/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }
+                act.startActivityForResult(Intent.createChooser(intent, "Select Audio(s)"), 101)
+            }
+        }
+        topRow.addView(tvTitle); topRow.addView(btnFilter); topRow.addView(btnBrowseSys)
 
         val searchBox = EditText(act).apply {
             hint = "Search song name..."
             setHintTextColor(Color.parseColor("#64748B"))
             setTextColor(Color.WHITE); textSize = 14.5f; isSingleLine = true
-            setPadding(30, 22, 30, 22)
+            setPadding(30, 20, 30, 20)
             background = GradientDrawable().apply { setColor(Color.argb(145, 30, 41, 59)); cornerRadius = 36f; setStroke(1, Color.parseColor("#334155")) }
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 22; bottomMargin = 18 }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 20; bottomMargin = 14 }
         }
 
         val tvCountInfo = TextView(act).apply {
-            text = "Scanning device songs..."
+            text = "Scanning songs..."
             textSize = 12f; setTextColor(Color.parseColor("#94A3B8"))
             setPadding(8, 0, 8, 10)
         }
@@ -83,7 +97,7 @@ object SmartSongPicker {
             text = "Convert Selected (0)"
             setTextColor(Color.WHITE); textSize = 15.5f; setTypeface(null, Typeface.BOLD); isAllCaps = false
             background = GradientDrawable().apply { setColor(Color.parseColor("#BE185D")); cornerRadius = 54f; setStroke(2, Color.parseColor("#F43F5E")) }
-            layoutParams = LinearLayout.LayoutParams(-1, 124).apply { topMargin = 20 }
+            layoutParams = LinearLayout.LayoutParams(-1, 122).apply { topMargin = 18 }
         }
 
         val allItems = mutableListOf<AudioItem>()
@@ -102,7 +116,7 @@ object SmartSongPicker {
                 val item = filteredItems[pos]
                 val row = LinearLayout(act).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(14, 24, 14, 24)
+                    setPadding(14, 22, 14, 22)
                     setBackgroundColor(if (item.selected) Color.argb(60, 56, 189, 248) else Color.TRANSPARENT)
                 }
                 val infoCol = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
@@ -116,7 +130,7 @@ object SmartSongPicker {
                 val mb = String.format("%.1f MB", item.sizeBytes / (1024.0 * 1024.0))
                 val durStr = if (item.durationMs > 0) String.format("%02d:%02d • ", mins, secs) else ""
                 val tSub = TextView(act).apply {
-                    text = "$durStr$mb • ${item.artist}"
+                    text = "$durStr$mb • ${item.folderTag}"
                     textSize = 12f; setTextColor(Color.parseColor("#94A3B8"))
                     isSingleLine = true; ellipsize = TextUtils.TruncateAt.END; setPadding(0, 6, 0, 0)
                 }
@@ -148,10 +162,11 @@ object SmartSongPicker {
             val q = searchBox.text.toString().trim().lowercase()
             filteredItems.clear()
             for (it in allItems) {
-                if (hideShort) {
-                    // Block short notification/meme sounds (< 45s OR < 700 KB)
-                    if (it.durationMs in 1..44999L) continue
-                    if (it.sizeBytes < 700_000L) continue
+                if (strictFilter) {
+                    val fLow = it.folderTag.lowercase()
+                    if (fLow.contains("notification") || fLow.contains("ringtone") || fLow.contains("alarm") || fLow.contains("voice")) continue
+                    if (it.durationMs in 1..59999L) continue
+                    if (it.sizeBytes < 1_200_000L) continue
                 }
                 if (q.isNotEmpty() && !it.title.lowercase().contains(q)) continue
                 filteredItems.add(it)
@@ -161,8 +176,8 @@ object SmartSongPicker {
         }
 
         btnFilter.setOnClickListener {
-            hideShort = !hideShort
-            btnFilter.text = if (hideShort) "Filter Short: ON" else "Filter Short: OFF"
+            strictFilter = !strictFilter
+            btnFilter.text = if (strictFilter) "Filter Memes: ON" else "Filter Memes: OFF"
             applyFilter()
         }
 
@@ -186,34 +201,45 @@ object SmartSongPicker {
         Thread {
             val temp = mutableListOf<AudioItem>()
             try {
-                val cols = arrayOf(
+                val cols = mutableListOf(
                     MediaStore.Audio.Media._ID,
                     MediaStore.Audio.Media.DISPLAY_NAME,
                     MediaStore.Audio.Media.TITLE,
-                    MediaStore.Audio.Media.ARTIST,
                     MediaStore.Audio.Media.DURATION,
                     MediaStore.Audio.Media.SIZE
                 )
-                act.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cols, null, null, "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { cur ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cols.add(MediaStore.Audio.Media.RELATIVE_PATH)
+                }
+                act.contentResolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    cols.toTypedArray(),
+                    null,
+                    null,
+                    "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+                )?.use { cur ->
                     val idCol = cur.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                     val dispCol = cur.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
                     val titleCol = cur.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                    val artCol = cur.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                     val durCol = cur.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
                     val sizeCol = cur.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+                    val pathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) cur.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH) else -1
+
                     while (cur.moveToNext()) {
                         val id = cur.getLong(idCol)
                         val disp = cur.getString(dispCol) ?: ""
                         val rawTitle = cur.getString(titleCol) ?: ""
                         val cleanName = if (disp.isNotEmpty()) disp.substringBeforeLast(".") else rawTitle.ifEmpty { "Unknown Audio" }
-                        val artist = cur.getString(artCol) ?: "Unknown"
                         val dur = cur.getLong(durCol)
                         val sz = cur.getLong(sizeCol)
+                        val relPath = if (pathCol >= 0) (cur.getString(pathCol) ?: "") else ""
+                        val folderName = relPath.trimEnd('/').substringAfterLast('/').ifEmpty { "Music" }
                         val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
-                        temp.add(AudioItem(uri, cleanName, artist, dur, sz))
+                        temp.add(AudioItem(uri, cleanName, folderName, dur, sz))
                     }
                 }
             } catch (_: Exception) {}
+
             act.runOnUiThread {
                 allItems.clear()
                 allItems.addAll(temp)
