@@ -95,7 +95,7 @@ class OnlineSectionView(
                 c.restore()
 
                 c.save()
-                c.translate(cx + 42f, cy + 34f)
+                c.translate(cx + 68f, cy + 38f)
                 c.rotate(28f)
                 val rightHeart = Path().apply {
                     moveTo(8f, -45f)
