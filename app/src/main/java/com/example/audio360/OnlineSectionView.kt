@@ -13,7 +13,7 @@ import android.view.*
 import android.widget.*
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.NewPipe
-import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.Services
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
@@ -493,12 +493,11 @@ class OnlineSectionView(
         }
     }
 
-    // Native NewPipeExtractor Decryption (Clean loop with zero lambda type errors)
     private fun extractAudioWithNewPipe(videoId: String): Pair<OnlineTrack, String>? {
         return try {
             ensureNewPipeInit()
             val watchUrl = "https://www.youtube." + "com/watch?v=$videoId"
-            val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
+            val info = StreamInfo.getInfo(Services.YouTube, watchUrl)
             val title = info.name ?: "YouTube_8D_Song"
             val author = info.uploaderName ?: "YouTube Music"
             val durSec = info.duration.toInt()
