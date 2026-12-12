@@ -493,8 +493,7 @@ class OnlineSectionView(
         }
     }
 
-    // Native NewPipeExtractor Decryption (Fast, No WebView Hang, Exact YouTube Audio)
-       // Native NewPipeExtractor Decryption (Fast, No WebView Hang, Exact YouTube Audio)
+    // Native NewPipeExtractor Decryption (Clean loop with zero lambda type errors)
     private fun extractAudioWithNewPipe(videoId: String): Pair<OnlineTrack, String>? {
         return try {
             ensureNewPipeInit()
@@ -505,13 +504,32 @@ class OnlineSectionView(
             val durSec = info.duration.toInt()
             val durStr = if (durSec > 0) String.format("%02d:%02d", durSec / 60, durSec % 60) else "Exact Audio"
 
-            val audioStreams = info.audioStreams ?: emptyList()
-            val m4aStream = audioStreams
-                .filter { stream -> (stream.format?.mimeType ?: "").contains("mp4", ignoreCase = true) && !stream.content.isNullOrEmpty() }
-                .maxByOrNull { stream -> stream.averageBitrate }
-                ?: audioStreams.filter { stream -> !stream.content.isNullOrEmpty() }.maxByOrNull { stream -> stream.averageBitrate }
+            var bestMp4Url = ""
+            var bestMp4Bitrate = -1
+            var fallbackUrl = ""
+            var fallbackBitrate = -1
 
-            val directUrl = m4aStream?.content ?: ""
+            val audioStreams = info.audioStreams
+            if (audioStreams != null) {
+                for (i in 0 until audioStreams.size) {
+                    val stream = audioStreams[i]
+                    val url = stream.content ?: ""
+                    if (url.isEmpty()) continue
+                    val mime = stream.format?.mimeType ?: ""
+                    val br = stream.averageBitrate
+                    if (mime.contains("mp4", ignoreCase = true)) {
+                        if (br > bestMp4Bitrate) {
+                            bestMp4Bitrate = br
+                            bestMp4Url = url
+                        }
+                    } else if (br > fallbackBitrate) {
+                        fallbackBitrate = br
+                        fallbackUrl = url
+                    }
+                }
+            }
+
+            val directUrl = bestMp4Url.ifEmpty { fallbackUrl }
             if (directUrl.isNotEmpty()) {
                 Pair(OnlineTrack(title, author, durStr, videoId), directUrl)
             } else {
@@ -521,7 +539,6 @@ class OnlineSectionView(
             null
         }
     }
-
 
     private fun fetchSongPreviewFromLink(rawUrl: String) {
         if (!isOnline()) { checkNetworkAndRefresh(); return }
