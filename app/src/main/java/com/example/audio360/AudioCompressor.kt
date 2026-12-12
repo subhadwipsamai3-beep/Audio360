@@ -3,8 +3,10 @@ package com.example.audio360
 import android.content.Context
 import android.media.*
 import android.net.Uri
-import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -34,13 +36,43 @@ object AudioCompressor {
         onProgress: (Int) -> Unit,
         onChunkReady: (ByteArray, Int) -> Boolean
     ): Boolean {
-        val ex = MediaExtractor()
+        val tempDownload = File(outM4aFile.parentFile, "dl_${System.currentTimeMillis()}.tmp")
         return try {
-            ex.setDataSource(streamUrl, mapOf("User-Agent" to "Audio360-App"))
-            runExtractionPipeline(ex, outM4aFile, isCancelled, onProgress, onChunkReady)
+            val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10000
+                readTimeout = 15000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
+            }
+            if (conn.responseCode !in 200..299) return false
+            val totalBytes = conn.contentLength.toLong()
+            var downloaded = 0L
+            conn.inputStream.use { input ->
+                FileOutputStream(tempDownload).use { output ->
+                    val buf = ByteArray(16384)
+                    while (!isCancelled()) {
+                        val r = input.read(buf)
+                        if (r <= 0) break
+                        output.write(buf, 0, r)
+                        downloaded += r
+                        if (totalBytes > 0) {
+                            val dlPct = ((downloaded * 35L) / totalBytes).toInt().coerceIn(1, 35)
+                            onProgress(dlPct)
+                        }
+                    }
+                }
+            }
+            if (isCancelled() || !tempDownload.exists() || tempDownload.length() < 2048) return false
+
+            val ex = MediaExtractor()
+            ex.setDataSource(tempDownload.absolutePath)
+            runExtractionPipeline(ex, outM4aFile, isCancelled, { p ->
+                onProgress(35 + (p * 65) / 100)
+            }, onChunkReady)
         } catch (_: Exception) {
-            try { ex.release() } catch (_: Exception) {}
             false
+        } finally {
+            tempDownload.delete()
         }
     }
 
@@ -72,13 +104,12 @@ object AudioCompressor {
 
             val decInfo = MediaCodec.BufferInfo(); val encInfo = MediaCodec.BufferInfo()
             var decEos = false; var trackIdx = -1; var ptsBytes = 0L
-            val batchBuffer = ByteArrayOutputStream(65536)
 
             fun ensureEncoderStarted(sr: Int) {
                 if (enc != null) return
                 val encFmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sr, 2).apply {
                     setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 160000)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 192000)
                     setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 65536)
                 }
                 enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply { configure(encFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); start() }
@@ -104,33 +135,6 @@ object AudioCompressor {
                     }
                 }
                 return false
-            }
-
-            fun flushBatchTo8DAndEncode(): Boolean {
-                if (batchBuffer.size() < 4) return true
-                val fullBytes = batchBuffer.toByteArray()
-                batchBuffer.reset()
-                val alignedLen = (fullBytes.size / 4) * 4
-                if (alignedLen > 0) {
-                    if (!onChunkReady(fullBytes, alignedLen)) return false
-                    var off = 0
-                    while (off < alignedLen && !isCancelled()) {
-                        drainEncoder(false)
-                        val eIn = enc!!.dequeueInputBuffer(5000)
-                        if (eIn >= 0) {
-                            val eb = enc!!.getInputBuffer(eIn)!!; eb.clear()
-                            val len = minOf(alignedLen - off, eb.remaining())
-                            eb.put(fullBytes, off, len)
-                            val pts = (ptsBytes * 1_000_000L) / (rate * 4L)
-                            enc!!.queueInputBuffer(eIn, 0, len, pts, 0)
-                            off += len; ptsBytes += len
-                        }
-                    }
-                }
-                if (fullBytes.size > alignedLen) {
-                    batchBuffer.write(fullBytes, alignedLen, fullBytes.size - alignedLen)
-                }
-                return !isCancelled()
             }
 
             while (!isCancelled()) {
@@ -162,25 +166,38 @@ object AudioCompressor {
                         b.limit(decInfo.offset + decInfo.size)
                         val raw = ByteArray(decInfo.size)
                         b.get(raw)
-                        if (ch == 1) {
+                        val stereoBytes = if (ch == 1) {
                             val m = ShortArray(raw.size / 2)
                             ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(m)
                             val s = ByteBuffer.allocate(m.size * 4).order(ByteOrder.LITTLE_ENDIAN)
                             for (x in m) { s.putShort(x); s.putShort(x) }
-                            batchBuffer.write(s.array())
+                            s.array()
                         } else {
-                            batchBuffer.write(raw)
+                            raw
+                        }
+
+                        val alignedLen = (stereoBytes.size / 4) * 4
+                        if (alignedLen > 0) {
+                            if (!onChunkReady(stereoBytes, alignedLen)) return false
+                            var off = 0
+                            while (off < alignedLen && !isCancelled()) {
+                                drainEncoder(false)
+                                val eIn = enc!!.dequeueInputBuffer(5000)
+                                if (eIn >= 0) {
+                                    val eb = enc!!.getInputBuffer(eIn)!!; eb.clear()
+                                    val len = minOf(alignedLen - off, eb.remaining())
+                                    eb.put(stereoBytes, off, len)
+                                    val pts = (ptsBytes * 1_000_000L) / (rate * 4L)
+                                    enc!!.queueInputBuffer(eIn, 0, len, pts, 0)
+                                    off += len; ptsBytes += len
+                                }
+                            }
                         }
                     }
                     b.clear()
                     dec.releaseOutputBuffer(outI, false)
 
-                    if (batchBuffer.size() >= 65536) {
-                        if (!flushBatchTo8DAndEncode()) return false
-                    }
-
                     if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        if (!flushBatchTo8DAndEncode()) return false
                         while (!isCancelled()) {
                             drainEncoder(false)
                             val eIn = enc!!.dequeueInputBuffer(5000)
