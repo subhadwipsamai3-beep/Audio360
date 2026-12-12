@@ -73,7 +73,7 @@ class WheelPlaylistView(ctx: Context) : View(ctx) {
                 val dy = ev.y - lastY
                 if (abs(ev.y - downY) > 14f) dragging = true
                 if (dragging) {
-                    currentOffset = (currentOffset - dy / 120f).coerceIn(0f, (songs.size - 1).toFloat())
+                    currentOffset = (currentOffset - dy / 115f).coerceIn(0f, (songs.size - 1).toFloat())
                     lastY = ev.y
                     invalidate()
                 }
@@ -86,10 +86,10 @@ class WheelPlaylistView(ctx: Context) : View(ctx) {
                 } else {
                     if (centerBarRect.contains(ev.x, ev.y)) {
                         onPlaySongAt?.invoke(selectedIndex)
-                    } else if (ev.y < centerBarRect.top && ev.y > centerBarRect.top - 160f && selectedIndex > 0) {
+                    } else if (ev.y < centerBarRect.top && ev.y > centerBarRect.top - 240f && selectedIndex > 0) {
                         selectedIndex--
                         animateTo(selectedIndex.toFloat())
-                    } else if (ev.y > centerBarRect.bottom && ev.y < centerBarRect.bottom + 160f && selectedIndex < songs.size - 1) {
+                    } else if (ev.y > centerBarRect.bottom && ev.y < centerBarRect.bottom + 240f && selectedIndex < songs.size - 1) {
                         selectedIndex++
                         animateTo(selectedIndex.toFloat())
                     }
@@ -117,21 +117,21 @@ class WheelPlaylistView(ctx: Context) : View(ctx) {
         val indices = songs.indices.sortedByDescending { abs(it - currentOffset) }
         for (i in indices) {
             val rel = i - currentOffset
-            if (abs(rel) > 1.85f) continue
+            if (abs(rel) > 3.15f) continue
 
-            val scale = (1f - abs(rel) * 0.08f).coerceIn(0.82f, 1.0f)
-            val alpha = (255 * (1f - abs(rel) * 0.42f)).toInt().coerceIn(45, 255)
+            val scale = (1f - abs(rel) * 0.11f).coerceIn(0.62f, 1.0f)
+            val alpha = (255 * (1f - abs(rel) * 0.27f)).toInt().coerceIn(28, 255)
             val isCenter = abs(rel) < 0.35f
             val isThisPlaying = (i == playingIndex)
 
             val barW = w * scale
-            val barH = 132f * scale
-            val itemY = cy + rel * 138f
+            val barH = 122f * scale
+            val itemY = cy + rel * 112f
             val left = (w - barW) / 2f
             val rect = RectF(left + 2f, itemY - barH / 2f, left + barW - 2f, itemY + barH / 2f)
             if (isCenter) centerBarRect.set(rect)
 
-            val rad = 32f * scale
+            val rad = 30f * scale
             p.style = Paint.Style.FILL
             p.color = if (isCenter || isThisPlaying) Color.argb(alpha, 20, 27, 48) else Color.argb(alpha, 16, 21, 38)
             c.drawRoundRect(rect, rad, rad, p)
