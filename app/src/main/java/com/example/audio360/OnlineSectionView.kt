@@ -494,6 +494,7 @@ class OnlineSectionView(
     }
 
     // Native NewPipeExtractor Decryption (Fast, No WebView Hang, Exact YouTube Audio)
+       // Native NewPipeExtractor Decryption (Fast, No WebView Hang, Exact YouTube Audio)
     private fun extractAudioWithNewPipe(videoId: String): Pair<OnlineTrack, String>? {
         return try {
             ensureNewPipeInit()
@@ -505,11 +506,10 @@ class OnlineSectionView(
             val durStr = if (durSec > 0) String.format("%02d:%02d", durSec / 60, durSec % 60) else "Exact Audio"
 
             val audioStreams = info.audioStreams ?: emptyList()
-            // Prefer M4A (AAC) stream for 100% hardware MediaExtractor compatibility
             val m4aStream = audioStreams
-                .filter { (it.format?.mimeType ?: "").contains("mp4", ignoreCase = true) && !it.content.isNullOrEmpty() }
-                .maxByOrNull { it.averageBitrate }
-                ?: audioStreams.filter { !it.content.isNullOrEmpty() }.maxByOrNull { it.averageBitrate }
+                .filter { stream -> (stream.format?.mimeType ?: "").contains("mp4", ignoreCase = true) && !stream.content.isNullOrEmpty() }
+                .maxByOrNull { stream -> stream.averageBitrate }
+                ?: audioStreams.filter { stream -> !stream.content.isNullOrEmpty() }.maxByOrNull { stream -> stream.averageBitrate }
 
             val directUrl = m4aStream?.content ?: ""
             if (directUrl.isNotEmpty()) {
@@ -521,6 +521,7 @@ class OnlineSectionView(
             null
         }
     }
+
 
     private fun fetchSongPreviewFromLink(rawUrl: String) {
         if (!isOnline()) { checkNetworkAndRefresh(); return }
