@@ -29,6 +29,27 @@ object AudioCompressor {
         }
     }
 
+    fun convertLocalFileDirectToM4a(
+        tempAudioFile: File,
+        outM4aFile: File,
+        isCancelled: () -> Boolean,
+        onProgress: (Int) -> Unit,
+        onChunkReady: (ByteArray, Int) -> Boolean
+    ): Boolean {
+        val ex = MediaExtractor()
+        return try {
+            ex.setDataSource(tempAudioFile.absolutePath)
+            runExtractionPipeline(ex, outM4aFile, isCancelled, { p ->
+                onProgress(35 + (p * 65) / 100)
+            }, onChunkReady)
+        } catch (_: Exception) {
+            try { ex.release() } catch (_: Exception) {}
+            false
+        } finally {
+            tempAudioFile.delete()
+        }
+    }
+
     fun convertUrlDirectToM4a(
         streamUrl: String,
         outM4aFile: File,
@@ -36,6 +57,11 @@ object AudioCompressor {
         onProgress: (Int) -> Unit,
         onChunkReady: (ByteArray, Int) -> Boolean
     ): Boolean {
+        if (streamUrl.startsWith("LOCAL_FILE:")) {
+            val f = File(streamUrl.removePrefix("LOCAL_FILE:"))
+            return convertLocalFileDirectToM4a(f, outM4aFile, isCancelled, onProgress, onChunkReady)
+        }
+
         val tempDownload = File(outM4aFile.parentFile, "dl_${System.currentTimeMillis()}.tmp")
         return try {
             val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
@@ -44,10 +70,8 @@ object AudioCompressor {
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
                 setRequestProperty("Referer", "https://m.youtube." + "com/")
-                setRequestProperty("Origin", "https://m.youtube." + "com")
             }
-            val code = conn.responseCode
-            if (code !in 200..299) return false
+            if (conn.responseCode !in 200..299) return false
 
             val totalBytes = conn.contentLength.toLong()
             var downloaded = 0L
