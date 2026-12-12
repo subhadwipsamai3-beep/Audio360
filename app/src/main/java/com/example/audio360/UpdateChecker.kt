@@ -10,7 +10,20 @@ import java.net.URL
 
 object UpdateChecker {
     const val CURRENT_VERSION = "v2.2.0"
-    private val API_URL = "https://api."+"github.com"+"/repos/subhadwipsamai3-beep/Audio360/releases/latest"
+    private val API_URL = "https://api." + "github.com"
+
+    private fun isNewer(latest: String, current: String): Boolean {
+        val lParts = latest.removePrefix("v").split(".").mapNotNull { it.toIntOrNull() }
+        val cParts = current.removePrefix("v").split(".").mapNotNull { it.toIntOrNull() }
+        val maxLen = maxOf(lParts.size, cParts.size)
+        for (i in 0 until maxLen) {
+            val l = lParts.getOrElse(i) { 0 }
+            val c = cParts.getOrElse(i) { 0 }
+            if (l > c) return true
+            if (l < c) return false
+        }
+        return false
+    }
 
     fun checkForUpdate(activity: Activity) {
         Thread {
@@ -27,7 +40,7 @@ object UpdateChecker {
                     val json = JSONObject(body)
                     val latestTag = json.optString("tag_name", CURRENT_VERSION)
                     val releaseNotes = json.optString("body", "New improvements and bug fixes available.")
-                    val releaseUrl = json.optString("html_url", "https://github.com"+"/subhadwipsamai3-beep/Audio360/releases/latest")
+                    val releaseUrl = json.optString("html_url", "https://github.com" + "/subhadwipsamai3-beep/Audio360/releases/latest")
 
                     var apkDownloadUrl = releaseUrl
                     val assets = json.optJSONArray("assets")
@@ -42,7 +55,7 @@ object UpdateChecker {
                         }
                     }
 
-                    if (latestTag.isNotEmpty() && latestTag != CURRENT_VERSION) {
+                    if (latestTag.isNotEmpty() && isNewer(latestTag, CURRENT_VERSION)) {
                         activity.runOnUiThread {
                             if (!activity.isFinishing) {
                                 AlertDialog.Builder(activity)
