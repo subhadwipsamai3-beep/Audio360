@@ -1,5 +1,6 @@
 package com.example.audio360
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.*
 import android.graphics.drawable.ColorDrawable
@@ -15,6 +16,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import kotlin.math.abs
 
 class OnlineSectionView(
     ctx: Context,
@@ -25,14 +27,24 @@ class OnlineSectionView(
 
     private val offlineLayout: LinearLayout
     private val onlineLayout: LinearLayout
+    private val modeSliderView: View
+    private val searchSection: LinearLayout
+    private val linkSection: LinearLayout
+
     private val etQuery: EditText
     private val listResults: ListView
-    private val tvStatus: TextView
+    private val tvSearchStatus: TextView
     private val results = mutableListOf<OnlineTrack>()
     private val adapter: BaseAdapter
 
+    private val etLink: EditText
+    private val tvLinkStatus: TextView
+
+    private var activeMode = 0 // 0 = Search Song, 1 = Paste Link
+    private var downX = 0f
+
     init {
-        // 1. Offline View (3D Frosted Crystal Broken Heart - Matching Your First Image)
+        // 1. Offline View (3D Frosted Crystal Broken Heart)
         offlineLayout = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -46,7 +58,6 @@ class OnlineSectionView(
                 val cx = width / 2f
                 val cy = height / 2f - 10f
 
-                // Soft dark glass shadow & ambient glow
                 p.shader = RadialGradient(cx, cy + 20f, 175f, intArrayOf(Color.argb(40, 148, 163, 184), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
                 c.drawCircle(cx, cy + 20f, 175f, p)
                 p.shader = null
@@ -73,7 +84,7 @@ class OnlineSectionView(
                 c.drawPath(leftHeart, p)
                 c.restore()
 
-                // Right Half of 3D Crystal Broken Heart (Fallen & Tilted)
+                // Right Half of 3D Crystal Broken Heart
                 c.save()
                 c.translate(cx + 42f, cy + 34f)
                 c.rotate(28f)
@@ -94,7 +105,6 @@ class OnlineSectionView(
                 c.drawPath(rightHeart, p)
                 c.restore()
 
-                // Tiny Floating Glass Shards in the Crack
                 val shards = listOf(
                     floatArrayOf(cx - 8f, cy + 48f, 12f),
                     floatArrayOf(cx - 26f, cy + 72f, 9f),
@@ -120,7 +130,7 @@ class OnlineSectionView(
             gravity = Gravity.CENTER; setPadding(0, 12, 0, 8)
         }
         val tvOffSub = TextView(ctx).apply {
-            text = "Connect to the internet to search & convert songs into 8D"
+            text = "Connect to the internet to search or paste link for 8D"
             textSize = 13f; setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER; setPadding(20, 0, 20, 28)
         }
@@ -133,35 +143,102 @@ class OnlineSectionView(
         }
         offlineLayout.addView(brokenHeartView); offlineLayout.addView(tvOffTitle); offlineLayout.addView(tvOffSub); offlineLayout.addView(btnRetry)
 
-        // 2. Online Search & Convert View
+        // 2. Online Container with 2-Card Slider (Search Song vs Paste Link)
         onlineLayout = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(4, 6, 4, 8)
+            setPadding(4, 4, 4, 6)
             visibility = View.GONE
         }
 
+        // Top Swipable/Clickable 2-Card Mode Slider
+        modeSliderView = object : View(ctx) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+
+            override fun onTouchEvent(ev: MotionEvent): Boolean {
+                when (ev.action) {
+                    MotionEvent.ACTION_DOWN -> { downX = ev.x; return true }
+                    MotionEvent.ACTION_UP -> {
+                        val dx = ev.x - downX
+                        if (abs(dx) > 40f) {
+                            setMode(if (dx < 0) 1 else 0)
+                        } else {
+                            setMode(if (ev.x < width / 2f) 0 else 1)
+                        }
+                        return true
+                    }
+                }
+                return super.onTouchEvent(ev)
+            }
+
+            override fun onDraw(c: Canvas) {
+                val w = width.toFloat(); val h = height.toFloat()
+                val gap = 16f
+                val cardW = (w - gap) / 2f
+
+                // Card 0: Search Song
+                val r0 = RectF(2f, 4f, cardW, h - 4f)
+                val sel0 = (activeMode == 0)
+                p.style = Paint.Style.FILL
+                p.color = if (sel0) Color.parseColor("#1E293B") else Color.parseColor("#111626")
+                c.drawRoundRect(r0, 36f, 36f, p)
+                p.style = Paint.Style.STROKE; p.strokeWidth = if (sel0) 3.2f else 1.8f
+                p.color = if (sel0) Color.parseColor("#38BDF8") else Color.parseColor("#334155")
+                c.drawRoundRect(r0, 36f, 36f, p)
+
+                tp.color = if (sel0) Color.WHITE else Color.parseColor("#64748B")
+                tp.textSize = 31f
+                c.drawText("Search Song", r0.centerX(), r0.centerY() + 4f, tp)
+                tp.textSize = 20f
+                tp.color = if (sel0) Color.parseColor("#38BDF8") else Color.parseColor("#475569")
+                c.drawText("Find by name", r0.centerX(), r0.centerY() + 34f, tp)
+
+                // Card 1: Paste Link
+                val r1 = RectF(cardW + gap, 4f, w - 2f, h - 4f)
+                val sel1 = (activeMode == 1)
+                p.style = Paint.Style.FILL
+                p.color = if (sel1) Color.parseColor("#1E293B") else Color.parseColor("#111626")
+                c.drawRoundRect(r1, 36f, 36f, p)
+                p.style = Paint.Style.STROKE; p.strokeWidth = if (sel1) 3.2f else 1.8f
+                p.color = if (sel1) Color.parseColor("#F43F5E") else Color.parseColor("#334155")
+                c.drawRoundRect(r1, 36f, 36f, p)
+
+                tp.color = if (sel1) Color.WHITE else Color.parseColor("#64748B")
+                tp.textSize = 31f
+                c.drawText("Paste Link", r1.centerX(), r1.centerY() + 4f, tp)
+                tp.textSize = 20f
+                tp.color = if (sel1) Color.parseColor("#F43F5E") else Color.parseColor("#475569")
+                c.drawText("YouTube URL to 8D", r1.centerX(), r1.centerY() + 34f, tp)
+            }
+        }.apply { layoutParams = LinearLayout.LayoutParams(-1, 138).apply { bottomMargin = 16 } }
+
+        // Section A: Search Song UI
+        searchSection = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        }
         val searchRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         etQuery = EditText(ctx).apply {
-            hint = "Search song or paste link..."
+            hint = "Type song name to search..."
             setHintTextColor(Color.parseColor("#64748B"))
             setTextColor(Color.WHITE); textSize = 14f; isSingleLine = true
             setPadding(28, 22, 28, 22)
             background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 50f; setStroke(2, Color.parseColor("#334155")) }
-            layoutParams = LinearLayout.LayoutParams(0, 114, 1f).apply { rightMargin = 12 }
+            layoutParams = LinearLayout.LayoutParams(0, 112, 1f).apply { rightMargin = 12 }
         }
         val btnSearch = Button(ctx).apply {
-            text = "Go"
-            setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD); isAllCaps = false
-            background = GradientDrawable().apply { setColor(Color.parseColor("#BE185D")); cornerRadius = 50f; setStroke(2, Color.parseColor("#F43F5E")) }
-            layoutParams = LinearLayout.LayoutParams(150, 114)
+            text = "Search"
+            setTextColor(Color.WHITE); textSize = 13.5f; setTypeface(null, Typeface.BOLD); isAllCaps = false
+            background = GradientDrawable().apply { setColor(Color.parseColor("#1D4ED8")); cornerRadius = 50f; setStroke(2, Color.parseColor("#38BDF8")) }
+            layoutParams = LinearLayout.LayoutParams(170, 112)
             setOnClickListener { performSearch(etQuery.text.toString().trim()) }
         }
         searchRow.addView(etQuery); searchRow.addView(btnSearch)
 
-        tvStatus = TextView(ctx).apply {
-            text = "Search any song to convert into ~4 MB 8D"
+        tvSearchStatus = TextView(ctx).apply {
+            text = "Search any song & tap '+ 8D' to add to playlist"
             textSize = 12f; setTextColor(Color.parseColor("#38BDF8"))
-            setPadding(12, 14, 12, 10)
+            setPadding(12, 12, 12, 8)
         }
 
         listResults = ListView(ctx).apply {
@@ -178,7 +255,7 @@ class OnlineSectionView(
                 val item = results[pos]
                 val row = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(12, 22, 12, 22)
+                    setPadding(12, 20, 12, 20)
                 }
                 val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
                 val tTitle = TextView(ctx).apply {
@@ -198,17 +275,122 @@ class OnlineSectionView(
                     gravity = Gravity.CENTER; setPadding(26, 14, 26, 14)
                     background = GradientDrawable().apply { setColor(Color.parseColor("#1D4ED8")); cornerRadius = 40f; setStroke(1, Color.parseColor("#38BDF8")) }
                     layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = 14 }
-                    setOnClickListener { fetchAudioStreamAndConvert(item) }
+                    setOnClickListener { fetchVideoIdAndConvert(item.videoId, item.title) }
                 }
                 row.addView(col); row.addView(btnAdd)
                 return row
             }
         }
         listResults.adapter = adapter
+        searchSection.addView(searchRow); searchSection.addView(tvSearchStatus); searchSection.addView(listResults)
 
-        onlineLayout.addView(searchRow); onlineLayout.addView(tvStatus); onlineLayout.addView(listResults)
+        // Section B: Dedicated Paste Link UI
+        linkSection = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(16, 28, 16, 20)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        }
+
+        val tvLinkHead = TextView(ctx).apply {
+            text = "Paste YouTube Song Link"
+            textSize = 17f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER; setPadding(0, 0, 0, 18)
+        }
+
+        etLink = EditText(ctx).apply {
+            hint = "https://youtu.be... or youtube.com..."
+            setHintTextColor(Color.parseColor("#64748B"))
+            setTextColor(Color.WHITE); textSize = 14f; isSingleLine = true
+            setPadding(30, 26, 30, 26)
+            background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 44f; setStroke(2, Color.parseColor("#475569")) }
+            layoutParams = LinearLayout.LayoutParams(-1, 122).apply { bottomMargin = 20 }
+        }
+
+        val linkBtnRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 22 }
+        }
+
+        val btnPasteClip = Button(ctx).apply {
+            text = "Paste Link"
+            setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD); isAllCaps = false
+            background = GradientDrawable().apply { setColor(Color.parseColor("#1E293B")); cornerRadius = 50f; setStroke(2, Color.parseColor("#38BDF8")) }
+            layoutParams = LinearLayout.LayoutParams(0, 114, 1f).apply { rightMargin = 10 }
+            setOnClickListener {
+                try {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = cm.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
+                    if (clip.isNotEmpty()) {
+                        etLink.setText(clip)
+                        tvLinkStatus.text = "Link pasted! Tap 'Add to 8D Playlist'"
+                    } else {
+                        Toast.makeText(ctx, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
+        val btnClearLink = Button(ctx).apply {
+            text = "Clear"
+            setTextColor(Color.parseColor("#94A3B8")); textSize = 14f; setTypeface(null, Typeface.BOLD); isAllCaps = false
+            background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 50f; setStroke(2, Color.parseColor("#334155")) }
+            layoutParams = LinearLayout.LayoutParams(210, 114).apply { leftMargin = 10 }
+            setOnClickListener { etLink.setText(""); tvLinkStatus.text = "Paste any YouTube song link above" }
+        }
+        linkBtnRow.addView(btnPasteClip); linkBtnRow.addView(btnClearLink)
+
+        val btnAddLinkToPlaylist = Button(ctx).apply {
+            text = "Convert & Add to 8D Playlist"
+            setTextColor(Color.WHITE); textSize = 15.5f; setTypeface(null, Typeface.BOLD); isAllCaps = false
+            background = GradientDrawable().apply { setColor(Color.parseColor("#BE185D")); cornerRadius = 54f; setStroke(2, Color.parseColor("#F43F5E")) }
+            layoutParams = LinearLayout.LayoutParams(-1, 126).apply { bottomMargin = 18 }
+            setOnClickListener {
+                val rawUrl = etLink.text.toString().trim()
+                val vid = extractVideoIdFromUrl(rawUrl)
+                if (vid.isEmpty()) {
+                    tvLinkStatus.text = "Invalid link! Paste a valid YouTube video/music URL."
+                } else {
+                    fetchVideoIdAndConvert(vid, "")
+                }
+            }
+        }
+
+        tvLinkStatus = TextView(ctx).apply {
+            text = "Paste any YouTube song link to convert into ~4 MB 8D"
+            textSize = 12.5f; setTextColor(Color.parseColor("#38BDF8"))
+            gravity = Gravity.CENTER
+        }
+
+        linkSection.addView(tvLinkHead); linkSection.addView(etLink); linkSection.addView(linkBtnRow); linkSection.addView(btnAddLinkToPlaylist); linkSection.addView(tvLinkStatus)
+
+        onlineLayout.addView(modeSliderView); onlineLayout.addView(searchSection); onlineLayout.addView(linkSection)
         addView(offlineLayout); addView(onlineLayout)
         checkNetworkAndRefresh()
+    }
+
+    private fun setMode(mode: Int) {
+        activeMode = mode
+        modeSliderView.invalidate()
+        if (mode == 0) {
+            linkSection.visibility = View.GONE
+            searchSection.visibility = View.VISIBLE
+        } else {
+            searchSection.visibility = View.GONE
+            linkSection.visibility = View.VISIBLE
+        }
+    }
+
+    private fun extractVideoIdFromUrl(url: String): String {
+        if (url.isEmpty()) return ""
+        return when {
+            url.contains("youtu.be/") -> url.substringAfter("youtu.be/").substringBefore("?").substringBefore("&").substringBefore("/")
+            url.contains("v=") -> url.substringAfter("v=").substringBefore("&").substringBefore("#")
+            url.contains("/shorts/") -> url.substringAfter("/shorts/").substringBefore("?").substringBefore("&")
+            url.length == 11 && !url.contains(" ") -> url
+            else -> ""
+        }
     }
 
     fun checkNetworkAndRefresh() {
@@ -241,7 +423,7 @@ class OnlineSectionView(
     private fun performSearch(q: String) {
         if (q.isEmpty()) return
         if (!isOnline()) { checkNetworkAndRefresh(); return }
-        tvStatus.text = "Searching '$q'..."
+        tvSearchStatus.text = "Searching '$q'..."
         Thread {
             val found = mutableListOf<OnlineTrack>()
             try {
@@ -272,24 +454,29 @@ class OnlineSectionView(
                 results.clear()
                 results.addAll(found)
                 adapter.notifyDataSetChanged()
-                tvStatus.text = if (found.isEmpty()) "No songs found or server busy. Try again." else "Found ${found.size} songs"
+                tvSearchStatus.text = if (found.isEmpty()) "No songs found or server busy. Try again." else "Found ${found.size} songs"
             }
         }.start()
     }
 
-    private fun fetchAudioStreamAndConvert(track: OnlineTrack) {
+    private fun fetchVideoIdAndConvert(videoId: String, knownTitle: String) {
         if (!isOnline()) { checkNetworkAndRefresh(); return }
-        tvStatus.text = "Fetching audio stream for '${track.title}'..."
+        tvSearchStatus.text = "Extracting audio stream..."
+        tvLinkStatus.text = "Extracting audio stream from link..."
         Thread {
             var audioUrl = ""
+            var finalTitle = knownTitle
             try {
-                val api = "https://pipedapi." + "kavin.rocks/streams/${track.videoId}"
+                val api = "https://pipedapi." + "kavin.rocks/streams/$videoId"
                 val conn = (URL(api).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 7000; readTimeout = 7000
+                    connectTimeout = 8000; readTimeout = 8000
                     setRequestProperty("User-Agent", "Audio360-App")
                 }
                 if (conn.responseCode == 200) {
                     val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    if (finalTitle.isEmpty()) {
+                        finalTitle = json.optString("title", "Online_8D_Song")
+                    }
                     val streams = json.optJSONArray("audioStreams") ?: JSONArray()
                     for (i in 0 until streams.length()) {
                         val s = streams.getJSONObject(i)
@@ -308,10 +495,12 @@ class OnlineSectionView(
 
             post {
                 if (audioUrl.isNotEmpty()) {
-                    tvStatus.text = "Converting '${track.title}' to 8D..."
-                    onConvertStreamUrl(track.title, audioUrl)
+                    tvSearchStatus.text = "Converting '$finalTitle' to 8D..."
+                    tvLinkStatus.text = "Converting '$finalTitle' to 8D..."
+                    onConvertStreamUrl(finalTitle.ifEmpty { "Online_8D_Song" }, audioUrl)
                 } else {
-                    tvStatus.text = "Could not extract audio stream. Try another song."
+                    tvSearchStatus.text = "Could not extract audio stream. Try again."
+                    tvLinkStatus.text = "Could not extract audio from this link. Try again."
                 }
             }
         }.start()
