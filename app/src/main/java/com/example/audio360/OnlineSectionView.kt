@@ -2,9 +2,11 @@ package com.example.audio360
 
 import android.content.Context
 import android.graphics.*
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.text.TextUtils
 import android.view.*
 import android.widget.*
@@ -30,7 +32,7 @@ class OnlineSectionView(
     private val adapter: BaseAdapter
 
     init {
-        // 1. Offline View (Floating 3D Glass Unplugged Illustration - No Box Border)
+        // 1. Offline View (3D Frosted Crystal Broken Heart - Matching Your First Image)
         offlineLayout = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -38,59 +40,77 @@ class OnlineSectionView(
             visibility = View.GONE
         }
 
-        val glassPlugView = object : View(ctx) {
+        val brokenHeartView = object : View(ctx) {
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
             override fun onDraw(c: Canvas) {
                 val cx = width / 2f
                 val cy = height / 2f - 10f
 
-                // Ambient glow behind crystal plug
-                p.shader = RadialGradient(cx, cy, 170f, intArrayOf(Color.argb(45, 56, 189, 248), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-                c.drawCircle(cx, cy, 170f, p)
+                // Soft dark glass shadow & ambient glow
+                p.shader = RadialGradient(cx, cy + 20f, 175f, intArrayOf(Color.argb(40, 148, 163, 184), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+                c.drawCircle(cx, cy + 20f, 175f, p)
                 p.shader = null
 
-                // Left Plug Body (3D Frosted Glass Left Piece)
+                // Left Half of 3D Crystal Broken Heart
                 c.save()
-                c.translate(cx - 56f, cy - 16f)
-                c.rotate(-18f)
-                val leftRect = RectF(-54f, -34f, 34f, 34f)
+                c.translate(cx - 26f, cy - 18f)
+                c.rotate(-14f)
+                val leftHeart = Path().apply {
+                    moveTo(0f, -55f)
+                    cubicTo(-35f, -105f, -115f, -75f, -105f, -10f)
+                    cubicTo(-95f, 45f, -35f, 80f, 5f, 105f)
+                    lineTo(-12f, 58f)
+                    lineTo(14f, 22f)
+                    lineTo(-10f, -16f)
+                    lineTo(12f, -38f)
+                    close()
+                }
                 p.style = Paint.Style.FILL
-                p.shader = LinearGradient(-54f, -34f, 34f, 34f, intArrayOf(Color.argb(145, 226, 232, 240), Color.argb(45, 148, 163, 184), Color.argb(110, 56, 189, 248)), null, Shader.TileMode.CLAMP)
-                c.drawRoundRect(leftRect, 20f, 20f, p)
+                p.shader = LinearGradient(-105f, -90f, 15f, 105f, intArrayOf(Color.argb(175, 241, 245, 249), Color.argb(70, 148, 163, 184), Color.argb(135, 203, 213, 225)), null, Shader.TileMode.CLAMP)
+                c.drawPath(leftHeart, p)
                 p.shader = null
-                p.style = Paint.Style.STROKE; p.strokeWidth = 2.5f; p.color = Color.argb(190, 255, 255, 255)
-                c.drawRoundRect(leftRect, 20f, 20f, p)
-                // Glass prongs
-                p.style = Paint.Style.FILL; p.color = Color.argb(180, 226, 232, 240)
-                c.drawRoundRect(RectF(34f, -18f, 64f, -8f), 4f, 4f, p)
-                c.drawRoundRect(RectF(34f, 8f, 64f, 18f), 4f, 4f, p)
-                // Cable tail left
-                p.style = Paint.Style.STROKE; p.strokeWidth = 8f; p.color = Color.argb(130, 148, 163, 184)
-                c.drawPath(Path().apply { moveTo(-54f, 0f); quadTo(-95f, 10f, -115f, 48f) }, p)
+                p.style = Paint.Style.STROKE; p.strokeWidth = 3f; p.color = Color.argb(210, 255, 255, 255)
+                c.drawPath(leftHeart, p)
                 c.restore()
 
-                // Right Socket Body (3D Frosted Glass Right Piece)
+                // Right Half of 3D Crystal Broken Heart (Fallen & Tilted)
                 c.save()
-                c.translate(cx + 62f, cy + 20f)
-                c.rotate(16f)
-                val rightRect = RectF(-34f, -36f, 54f, 36f)
+                c.translate(cx + 42f, cy + 34f)
+                c.rotate(28f)
+                val rightHeart = Path().apply {
+                    moveTo(8f, -45f)
+                    cubicTo(42f, -95f, 115f, -65f, 102f, -4f)
+                    cubicTo(92f, 48f, 36f, 82f, -4f, 105f)
+                    lineTo(-16f, 58f)
+                    lineTo(10f, 22f)
+                    lineTo(-14f, -16f)
+                    close()
+                }
                 p.style = Paint.Style.FILL
-                p.shader = LinearGradient(-34f, -36f, 54f, 36f, intArrayOf(Color.argb(130, 226, 232, 240), Color.argb(40, 148, 163, 184), Color.argb(100, 52, 211, 153)), null, Shader.TileMode.CLAMP)
-                c.drawRoundRect(rightRect, 20f, 20f, p)
+                p.shader = LinearGradient(-15f, -80f, 105f, 105f, intArrayOf(Color.argb(165, 241, 245, 249), Color.argb(60, 148, 163, 184), Color.argb(130, 203, 213, 225)), null, Shader.TileMode.CLAMP)
+                c.drawPath(rightHeart, p)
                 p.shader = null
-                p.style = Paint.Style.STROKE; p.strokeWidth = 2.5f; p.color = Color.argb(185, 255, 255, 255)
-                c.drawRoundRect(rightRect, 20f, 20f, p)
-                // Cable tail right
-                p.style = Paint.Style.STROKE; p.strokeWidth = 8f; p.color = Color.argb(130, 148, 163, 184)
-                c.drawPath(Path().apply { moveTo(54f, 0f); quadTo(95f, -12f, 115f, -45f) }, p)
+                p.style = Paint.Style.STROKE; p.strokeWidth = 3f; p.color = Color.argb(200, 255, 255, 255)
+                c.drawPath(rightHeart, p)
                 c.restore()
 
-                // Floating Crystal Shards / Sparks in the middle gap
-                p.style = Paint.Style.FILL; p.color = Color.argb(200, 226, 232, 240)
-                c.drawPath(Path().apply { moveTo(cx - 4f, cy - 6f); lineTo(cx + 8f, cy - 12f); lineTo(cx + 4f, cy + 2f); close() }, p)
-                c.drawPath(Path().apply { moveTo(cx - 10f, cy + 16f); lineTo(cx + 2f, cy + 12f); lineTo(cx - 3f, cy + 24f); close() }, p)
-                p.color = Color.argb(180, 56, 189, 248)
-                c.drawCircle(cx + 12f, cy + 8f, 4f, p)
+                // Tiny Floating Glass Shards in the Crack
+                val shards = listOf(
+                    floatArrayOf(cx - 8f, cy + 48f, 12f),
+                    floatArrayOf(cx - 26f, cy + 72f, 9f),
+                    floatArrayOf(cx + 4f, cy + 76f, 8f),
+                    floatArrayOf(cx - 4f, cy + 8f, 7f)
+                )
+                for (s in shards) {
+                    val sp = Path().apply {
+                        moveTo(s[0], s[1] - s[2])
+                        lineTo(s[0] + s[2], s[1] + s[2] * 0.4f)
+                        lineTo(s[0] - s[2] * 0.6f, s[1] + s[2])
+                        close()
+                    }
+                    p.style = Paint.Style.FILL; p.color = Color.argb(150, 226, 232, 240); c.drawPath(sp, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = 1.8f; p.color = Color.argb(220, 255, 255, 255); c.drawPath(sp, p)
+                }
             }
         }.apply { layoutParams = LinearLayout.LayoutParams(420, 320) }
 
@@ -111,7 +131,7 @@ class OnlineSectionView(
             layoutParams = LinearLayout.LayoutParams(260, 106)
             setOnClickListener { checkNetworkAndRefresh() }
         }
-        offlineLayout.addView(glassPlugView); offlineLayout.addView(tvOffTitle); offlineLayout.addView(tvOffSub); offlineLayout.addView(btnRetry)
+        offlineLayout.addView(brokenHeartView); offlineLayout.addView(tvOffTitle); offlineLayout.addView(tvOffSub); offlineLayout.addView(btnRetry)
 
         // 2. Online Search & Convert View
         onlineLayout = LinearLayout(ctx).apply {
@@ -145,7 +165,7 @@ class OnlineSectionView(
         }
 
         listResults = ListView(ctx).apply {
-            divider = android.graphics.drawable.ColorDrawable(Color.argb(65, 148, 163, 184))
+            divider = ColorDrawable(Color.argb(65, 148, 163, 184))
             dividerHeight = 2
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         }
@@ -201,13 +221,21 @@ class OnlineSectionView(
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun isOnline(): Boolean {
         return try {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val net = cm.activeNetwork ?: return false
-            val caps = cm.getNetworkCapabilities(net) ?: return false
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        } catch (_: Exception) { false }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val net = cm.activeNetwork
+                if (net != null) {
+                    val caps = cm.getNetworkCapabilities(net)
+                    if (caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
+                        return true
+                    }
+                }
+            }
+            cm.activeNetworkInfo?.isConnected == true
+        } catch (_: Exception) { true }
     }
 
     private fun performSearch(q: String) {
@@ -217,11 +245,10 @@ class OnlineSectionView(
         Thread {
             val found = mutableListOf<OnlineTrack>()
             try {
-                // Uses open Piped/Invidious public search API
                 val encQ = URLEncoder.encode(q, "UTF-8")
-                val api = "https://pipedapi."+"https://kavin.rocks" + "/search?q=$encQ&filter=music_songs"
+                val api = "https://pipedapi." + "kavin.rocks/search?q=$encQ&filter=music_songs"
                 val conn = (URL(api).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6000; readTimeout = 6000
+                    connectTimeout = 7000; readTimeout = 7000
                     setRequestProperty("User-Agent", "Audio360-App")
                 }
                 if (conn.responseCode == 200) {
@@ -256,7 +283,7 @@ class OnlineSectionView(
         Thread {
             var audioUrl = ""
             try {
-                val api = "https://kavin.rocks" + "/streams/${track.videoId}"
+                val api = "https://pipedapi." + "kavin.rocks/streams/${track.videoId}"
                 val conn = (URL(api).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 7000; readTimeout = 7000
                     setRequestProperty("User-Agent", "Audio360-App")
