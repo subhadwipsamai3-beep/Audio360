@@ -1,65 +1,110 @@
 #include <jni.h>
-#include <vector>
 #include <cmath>
+#include <vector>
 #include <atomic>
-using namespace std;
+#include <algorithm>
+#include <cstring>
 
-atomic<bool> stopReq(false);
-double gAngle = 0.0, gPrevL = 0.0, gPrevR = 0.0;
-vector<short> gRingL(4410, 0), gRingR(4410, 0);
-size_t gRingIdx = 0;
+static std::atomic<bool> gCancel(false);
+static float gPhase = 0.0f;
+static std::vector<float> gDelayL;
+static std::vector<float> gDelayR;
+static int gDelayIdx = 0;
+static float gLowPassL = 0.0f;
+static float gLowPassR = 0.0f;
 
-extern "C" JNIEXPORT void JNICALL Java_com_example_audio360_MainActivity_requestStop(JNIEnv*, jobject) { stopReq.store(true); }
-
-extern "C" JNIEXPORT void JNICALL Java_com_example_audio360_MainActivity_reset8DEngine(JNIEnv*, jobject) {
-    stopReq.store(false);
-    gAngle = 0.0; gPrevL = 0.0; gPrevR = 0.0; gRingIdx = 0;
-    fill(gRingL.begin(), gRingL.end(), 0);
-    fill(gRingR.begin(), gRingR.end(), 0);
+static inline float softLimit(float x) {
+    if (x > 0.92f) return 0.92f + 0.08f * std::tanh((x - 0.92f) * 4.0f);
+    if (x < -0.92f) return -0.92f + 0.08f * std::tanh((x + 0.92f) * 4.0f);
+    return x;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_com_example_audio360_MainActivity_processChunkInRam(JNIEnv* env, jobject, jbyteArray chunkArr, jint byteLen) {
-    if (byteLen < 4 || stopReq.load()) return JNI_TRUE;
-    jbyte* raw = env->GetByteArrayElements(chunkArr, nullptr);
-    if (!raw) return JNI_FALSE;
-    short* s = (short*)raw;
-    size_t fc = byteLen / 4;
-    if (fc == 0) { env->ReleaseByteArrayElements(chunkArr, raw, 0); return JNI_TRUE; }
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_audio360_MainActivity_requestStop(JNIEnv*, jobject) {
+    gCancel.store(true);
+}
 
-    vector<short> L(fc), R(fc);
-    for (size_t f = 0; f < fc; f++) {
-        short curL = s[f * 2];
-        short curR = s[f * 2 + 1];
-        int mL = (int)(curL * 0.75 + gRingL[gRingIdx] * 0.18);
-        int mR = (int)(curR * 0.75 + gRingR[gRingIdx] * 0.18);
-        gRingL[gRingIdx] = curL;
-        gRingR[gRingIdx] = curR;
-        gRingIdx = (gRingIdx + 1) % 4410;
-        L[f] = (short)(mL > 32767 ? 32767 : (mL < -32768 ? -32768 : mL));
-        R[f] = (short)(mR > 32767 ? 32767 : (mR < -32768 ? -32768 : mR));
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_audio360_MainActivity_reset8DEngine(JNIEnv*, jobject) {
+    gCancel.store(false);
+    gPhase = 0.0f;
+    gDelayL.assign(16384, 0.0f);
+    gDelayR.assign(16384, 0.0f);
+    gDelayIdx = 0;
+    gLowPassL = 0.0f;
+    gLowPassR = 0.0f;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_example_audio360_MainActivity_processChunkInRam(
+    JNIEnv* env, jobject, jbyteArray chunkArr, jint byteLen
+) {
+    if (gCancel.load() || byteLen < 4) return JNI_FALSE;
+    if (gDelayL.empty()) {
+        gDelayL.assign(16384, 0.0f);
+        gDelayR.assign(16384, 0.0f);
     }
 
-    int maxIdx = (int)fc - 1;
-    for (size_t f = 0; f < fc; f++) {
-        double pan = sin(gAngle), front = cos(gAngle);
-        int off = (int)(pan * 26.0);
-        int lIdx = (int)f - (off > 0 ? off : 0);
-        int rIdx = (int)f + (off < 0 ? off : 0);
-        if (lIdx < 0) lIdx = 0; else if (lIdx > maxIdx) lIdx = maxIdx;
-        if (rIdx < 0) rIdx = 0; else if (rIdx > maxIdx) rIdx = maxIdx;
+    jbyte* rawBytes = env->GetByteArrayElements(chunkArr, nullptr);
+    if (!rawBytes) return JNI_FALSE;
 
-        double sm = 0.15 + 0.55 * ((1.0 - front) / 2.0);
-        gPrevL += (1.0 - sm) * ((double)L[lIdx] - gPrevL);
-        gPrevR += (1.0 - sm) * ((double)R[rIdx] - gPrevR);
+    int16_t* samples = reinterpret_cast<int16_t*>(rawBytes);
+    int frameCount = byteLen / 4;
 
-        double dv = 0.85 + 0.15 * front;
-        int oL = (int)(gPrevL * (0.28 + 0.72 * ((1.0 - pan) / 2.0)) * dv);
-        int oR = (int)(gPrevR * (0.28 + 0.72 * ((1.0 + pan) / 2.0)) * dv);
-        s[f * 2] = (short)(oL > 32767 ? 32767 : (oL < -32768 ? -32768 : oL));
-        s[f * 2 + 1] = (short)(oR > 32767 ? 32767 : (oR < -32768 ? -32768 : oR));
-        gAngle += 0.00003;
+    const float sampleRate = 44100.0f;
+    const float panSpeedHz = 0.135f;
+    const float phaseStep = (2.0f * 3.14159265f * panSpeedHz) / sampleRate;
+    const int d1 = 2600;
+    const int d2 = 5900;
+    const int d3 = 9800;
+    const int mask = 16383;
+
+    for (int i = 0; i < frameCount; ++i) {
+        if ((i & 4095) == 0 && gCancel.load()) {
+            env->ReleaseByteArrayElements(chunkArr, rawBytes, 0);
+            return JNI_FALSE;
+        }
+
+        float inL = (samples[i * 2] / 32768.0f) * 0.78f;
+        float inR = (samples[i * 2 + 1] / 32768.0f) * 0.78f;
+        float mono = 0.5f * (inL + inR);
+
+        float pan = std::sin(gPhase);
+        float frontBack = std::cos(gPhase);
+        gPhase += phaseStep;
+        if (gPhase > 6.2831853f) gPhase -= 6.2831853f;
+
+        float angle = (pan + 1.0f) * 0.78539816f;
+        float gainL = std::cos(angle);
+        float gainR = std::sin(angle);
+
+        float dryL = (inL * 0.35f + mono * 0.65f) * gainL;
+        float dryR = (inR * 0.35f + mono * 0.65f) * gainR;
+
+        float rearFactor = 0.5f * (1.0f - frontBack);
+        gLowPassL += 0.38f * (dryL - gLowPassL);
+        gLowPassR += 0.38f * (dryR - gLowPassR);
+        float shapedL = dryL * (1.0f - 0.32f * rearFactor) + gLowPassL * (0.32f * rearFactor);
+        float shapedR = dryR * (1.0f - 0.32f * rearFactor) + gLowPassR * (0.32f * rearFactor);
+
+        int idx1 = (gDelayIdx - d1) & mask;
+        int idx2 = (gDelayIdx - d2) & mask;
+        int idx3 = (gDelayIdx - d3) & mask;
+
+        float revL = 0.24f * gDelayR[idx1] + 0.16f * gDelayL[idx2] + 0.10f * gDelayR[idx3];
+        float revR = 0.24f * gDelayL[idx1] + 0.16f * gDelayR[idx2] + 0.10f * gDelayL[idx3];
+
+        gDelayL[gDelayIdx] = shapedL + revR * 0.26f;
+        gDelayR[gDelayIdx] = shapedR + revL * 0.26f;
+        gDelayIdx = (gDelayIdx + 1) & mask;
+
+        float outL = softLimit(shapedL + revL);
+        float outR = softLimit(shapedR + revR);
+
+        samples[i * 2] = static_cast<int16_t>(std::clamp(outL * 32767.0f, -32767.0f, 32767.0f));
+        samples[i * 2 + 1] = static_cast<int16_t>(std::clamp(outR * 32767.0f, -32767.0f, 32767.0f));
     }
 
-    env->ReleaseByteArrayElements(chunkArr, raw, 0);
-    return stopReq.load() ? JNI_FALSE : JNI_TRUE;
+    env->ReleaseByteArrayElements(chunkArr, rawBytes, 0);
+    return JNI_TRUE;
 }
