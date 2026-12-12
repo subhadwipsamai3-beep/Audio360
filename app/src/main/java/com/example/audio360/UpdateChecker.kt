@@ -10,7 +10,7 @@ import java.net.URL
 
 object UpdateChecker {
     const val CURRENT_VERSION = "v2.1.0"
-    private const val API_URL = "https://github.com"
+    private val API_URL = "https://api."+"github.com"+"/repos/subhadwipsamai3-beep/Audio360/releases/latest"
 
     fun checkForUpdate(activity: Activity) {
         Thread {
@@ -26,7 +26,7 @@ object UpdateChecker {
                     val json = JSONObject(body)
                     val latestTag = json.optString("tag_name", CURRENT_VERSION)
                     val releaseNotes = json.optString("body", "New improvements and bug fixes available.")
-                    val releaseUrl = json.optString("html_url", "https://github.com")
+                    val releaseUrl = json.optString("html_url", "https://github.com"+"/subhadwipsamai3-beep/Audio360/releases/latest")
 
                     var apkDownloadUrl = releaseUrl
                     val assets = json.optJSONArray("assets")
