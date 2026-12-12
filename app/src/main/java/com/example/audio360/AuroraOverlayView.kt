@@ -5,13 +5,15 @@ import android.graphics.*
 import android.view.View
 
 class AuroraOverlayView(ctx: Context) : View(ctx) {
-    private data class Puff(val x: Float, val y: Float, val startTime: Long, val hueShift: Float)
+    private data class Puff(val x: Float, val y: Float, val startTime: Long)
     private val puffs = mutableListOf<Puff>()
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val durationMs = 750L
+    private val durationMs = 420L
 
-    fun spawnBurst(x: Float, y: Float) {
-        puffs.add(Puff(x, y, System.currentTimeMillis(), (Math.random() * 360).toFloat()))
+    fun spawnBurst(rawX: Float, rawY: Float) {
+        val loc = IntArray(2)
+        getLocationOnScreen(loc)
+        puffs.add(Puff(rawX - loc[0], rawY - loc[1], System.currentTimeMillis()))
         invalidate()
     }
 
@@ -28,8 +30,8 @@ class AuroraOverlayView(ctx: Context) : View(ctx) {
             }
             val t = elapsed.toFloat() / durationMs
             val ease = 1f - (1f - t) * (1f - t)
-            val radius = 30f + 220f * ease
-            val alpha = ((1f - t) * 185).toInt().coerceIn(0, 255)
+            val radius = 12f + 68f * ease
+            val alpha = ((1f - t) * 160).toInt().coerceIn(0, 255)
 
             val colors = intArrayOf(
                 Color.argb(alpha, 56, 189, 248),
