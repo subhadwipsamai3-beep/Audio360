@@ -429,7 +429,7 @@ class OnlineSectionView(
         }
     }
 
-    @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION")
     private fun isOnline(): Boolean {
         return try {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -437,15 +437,15 @@ class OnlineSectionView(
                 val net = cm.activeNetwork ?: return false
                 val caps = cm.getNetworkCapabilities(net) ?: return false
                 return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                   (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                       (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+            }
+            cm.activeNetworkInfo?.isConnected == true
+        } catch (_: Exception) {
+            true
         }
-        cm.activeNetworkInfo?.isConnected == true
-    } catch (_: Exception) {
-        false
     }
-}
 
 
     private fun fetchVideoMeta(videoId: String): Pair<String, String> {
