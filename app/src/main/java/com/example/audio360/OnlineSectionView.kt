@@ -1,29 +1,26 @@
 package com.example.audio360
 
-import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.*
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
-import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.text.TextUtils
-import android.util.Base64
 import android.view.*
-import android.webkit.*
 import android.widget.*
 import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.downloader.Downloader
+import org.schabi.newpipe.extractor.downloader.Request
+import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import kotlin.math.abs
 
 class OnlineSectionView(
@@ -56,12 +53,55 @@ class OnlineSectionView(
     private val tvPreviewTitle: TextView
     private val tvPreviewSub: TextView
     private var fetchedLinkTrack: OnlineTrack? = null
-    private var fetchedLinkLocalPath: String = ""
+    private var fetchedLinkAudioUrl: String = ""
 
     private var activeMode = 0
     private var downX = 0f
-    private var hiddenWebView: WebView? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
+
+    companion object {
+        @Volatile
+        private var newPipeInitialized = false
+
+        fun ensureNewPipeInit() {
+            if (newPipeInitialized) return
+            synchronized(this) {
+                if (newPipeInitialized) return
+                NewPipe.init(object : Downloader() {
+                    override fun execute(request: Request): Response {
+                        val conn = (URL(request.url()).openConnection() as HttpURLConnection).apply {
+                            requestMethod = request.httpMethod()
+                            connectTimeout = 10000
+                            readTimeout = 15000
+                            instanceFollowRedirects = true
+                            setRequestProperty(
+                                "User-Agent",
+                                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+                            )
+                            for ((k, vals) in request.headers()) {
+                                if (vals.isNotEmpty()) setRequestProperty(k, vals.joinToString(","))
+                            }
+                            val dataToSend = request.dataToSend()
+                            if (dataToSend != null && dataToSend.isNotEmpty()) {
+                                doOutput = true
+                                outputStream.use { it.write(dataToSend) }
+                            }
+                        }
+                        val code = conn.responseCode
+                        val msg = conn.responseMessage ?: ""
+                        val headers = conn.headerFields.filterKeys { it != null }
+                        val body = try {
+                            (if (code in 200..399) conn.inputStream else conn.errorStream)
+                                ?.bufferedReader()?.use { it.readText() } ?: ""
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        return Response(code, msg, headers, body, conn.url.toString())
+                    }
+                })
+                newPipeInitialized = true
+            }
+        }
+    }
 
     init {
         offlineLayout = LinearLayout(ctx).apply {
@@ -329,8 +369,8 @@ class OnlineSectionView(
             layoutParams = LinearLayout.LayoutParams(-1, 118)
             setOnClickListener {
                 val track = fetchedLinkTrack
-                if (track != null && fetchedLinkLocalPath.isNotEmpty()) {
-                    onConvertStreamUrl(track.title, "LOCAL_FILE:$fetchedLinkLocalPath")
+                if (track != null && fetchedLinkAudioUrl.isNotEmpty()) {
+                    onConvertStreamUrl(track.title, fetchedLinkAudioUrl)
                 } else {
                     Toast.makeText(ctx, "Fetch a valid song link first", Toast.LENGTH_SHORT).show()
                 }
@@ -388,7 +428,7 @@ class OnlineSectionView(
                 etLink.setText("")
                 linkPreviewCard.visibility = View.GONE
                 fetchedLinkTrack = null
-                fetchedLinkLocalPath = ""
+                fetchedLinkAudioUrl = ""
                 tvLinkStatus.text = "Paste YouTube link to load song"
             }
         }
@@ -453,146 +493,32 @@ class OnlineSectionView(
         }
     }
 
-    private fun fetchVideoMeta(videoId: String): Pair<String, String> {
-        try {
-            val ytUrl = URLEncoder.encode("https://www.youtube." + "com/watch?v=$videoId", "UTF-8")
-            val oembed = "https://www.youtube." + "com/oembed?url=$ytUrl&format=json"
-            val conn = (URL(oembed).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000; readTimeout = 5000
+    // Native NewPipeExtractor Decryption (Fast, No WebView Hang, Exact YouTube Audio)
+    private fun extractAudioWithNewPipe(videoId: String): Pair<OnlineTrack, String>? {
+        return try {
+            ensureNewPipeInit()
+            val watchUrl = "https://www.youtube." + "com/watch?v=$videoId"
+            val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
+            val title = info.name ?: "YouTube_8D_Song"
+            val author = info.uploaderName ?: "YouTube Music"
+            val durSec = info.duration.toInt()
+            val durStr = if (durSec > 0) String.format("%02d:%02d", durSec / 60, durSec % 60) else "Exact Audio"
+
+            val audioStreams = info.audioStreams ?: emptyList()
+            // Prefer M4A (AAC) stream for 100% hardware MediaExtractor compatibility
+            val m4aStream = audioStreams
+                .filter { (it.format?.mimeType ?: "").contains("mp4", ignoreCase = true) && !it.content.isNullOrEmpty() }
+                .maxByOrNull { it.averageBitrate }
+                ?: audioStreams.filter { !it.content.isNullOrEmpty() }.maxByOrNull { it.averageBitrate }
+
+            val directUrl = m4aStream?.content ?: ""
+            if (directUrl.isNotEmpty()) {
+                Pair(OnlineTrack(title, author, durStr, videoId), directUrl)
+            } else {
+                null
             }
-            if (conn.responseCode == 200) {
-                val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                val t = j.optString("title", "")
-                val a = j.optString("author_name", "YouTube Music")
-                if (t.isNotEmpty()) return Pair(t, a)
-            }
-        } catch (_: Exception) {}
-        return Pair("YouTube_8D_Song", "YouTube Music")
-    }
-
-    // Downloads the audio file INSIDE the WebView's authenticated session (Zero 403 block, Zero audio leak!)
-    @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
-    private fun downloadAudioInsideWebView(videoId: String, onFileReady: (File?) -> Unit) {
-        mainHandler.post {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val prevVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-            try { am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0) } catch (_: Exception) {}
-
-            try {
-                hiddenWebView?.destroy()
-                var finished = false
-                var downloadStarted = false
-                val tempFile = File(context.cacheDir, "wv_${System.currentTimeMillis()}.tmp")
-                var fos: FileOutputStream? = FileOutputStream(tempFile)
-
-                val wv = WebView(context)
-                hiddenWebView = wv
-
-                fun cleanupAndFinish(success: Boolean) {
-                    if (finished) return
-                    finished = true
-                    try { fos?.close() } catch (_: Exception) {}
-                    try { am.setStreamVolume(AudioManager.STREAM_MUSIC, prevVol, 0) } catch (_: Exception) {}
-                    mainHandler.post {
-                        try { wv.stopLoading(); wv.destroy() } catch (_: Exception) {}
-                        if (success && tempFile.exists() && tempFile.length() > 16384) {
-                            onFileReady(tempFile)
-                        } else {
-                            tempFile.delete()
-                            onFileReady(null)
-                        }
-                    }
-                }
-
-                val timeoutRunnable = Runnable { cleanupAndFinish(false) }
-                mainHandler.postDelayed(timeoutRunnable, 28000)
-
-                wv.addJavascriptInterface(object {
-                    @JavascriptInterface
-                    fun onChunk(b64: String) {
-                        if (finished) return
-                        try {
-                            val bytes = Base64.decode(b64, Base64.DEFAULT)
-                            fos?.write(bytes)
-                        } catch (_: Exception) {}
-                    }
-
-                    @JavascriptInterface
-                    fun onDone() {
-                        mainHandler.removeCallbacks(timeoutRunnable)
-                        cleanupAndFinish(true)
-                    }
-
-                    @JavascriptInterface
-                    fun onFail() {
-                        mainHandler.removeCallbacks(timeoutRunnable)
-                        cleanupAndFinish(false)
-                    }
-                }, "AndroidBridge")
-
-                wv.settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    mediaPlaybackRequiresUserGesture = false
-                    blockNetworkImage = true
-                    userAgentString = "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
-                }
-
-                wv.webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                        val reqUrl = request?.url?.toString() ?: ""
-                        if (!downloadStarted && !finished && reqUrl.contains("googlevideo." + "com/videoplayback") &&
-                            (reqUrl.contains("itag=140") || reqUrl.contains("mime=audio%2Fmp4") || reqUrl.contains("mime=audio/mp4"))
-                        ) {
-                            downloadStarted = true
-                            val cleanUrl = reqUrl
-                                .replace(Regex("&range=[0-9-]+"), "")
-                                .replace(Regex("&rn=[0-9]+"), "")
-                                .replace(Regex("&rbuf=[0-9]+"), "")
-
-                            val jsFetch = """
-                                (async function(){
-                                    try {
-                                        var v = document.querySelector('video');
-                                        if(v){ v.pause(); v.src=''; }
-                                        const resp = await fetch(${JSONObject.quote(cleanUrl)});
-                                        if(!resp.ok){ AndroidBridge.onFail(); return; }
-                                        const reader = resp.body.getReader();
-                                        while(true){
-                                            const {done, value} = await reader.read();
-                                            if(done) break;
-                                            let bin = '';
-                                            const len = value.byteLength;
-                                            for(let i=0; i<len; i++) bin += String.fromCharCode(value[i]);
-                                            AndroidBridge.onChunk(btoa(bin));
-                                        }
-                                        AndroidBridge.onDone();
-                                    } catch(e){
-                                        AndroidBridge.onFail();
-                                    }
-                                })();
-                            """.trimIndent()
-
-                            mainHandler.post {
-                                wv.evaluateJavascript(jsFetch, null)
-                            }
-                        }
-                        return super.shouldInterceptRequest(view, request)
-                    }
-
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        view?.evaluateJavascript(
-                            "(function(){var v=document.querySelector('video');if(v){v.muted=true;v.volume=0;}var btn=document.querySelector('.ytp-large-play-button, button[aria-label*=\"Play\"]');if(btn)btn.click();})();",
-                            null
-                        )
-                    }
-                }
-
-                wv.loadUrl("https://m.youtube." + "com/watch?v=$videoId")
-            } catch (_: Exception) {
-                try { am.setStreamVolume(AudioManager.STREAM_MUSIC, prevVol, 0) } catch (_: Exception) {}
-                onFileReady(null)
-            }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -604,20 +530,20 @@ class OnlineSectionView(
             linkPreviewCard.visibility = View.GONE
             return
         }
-        tvLinkStatus.text = "Downloading song silently (5-12s)..."
+        tvLinkStatus.text = "Unlocking YouTube audio (1-3s)..."
         linkPreviewCard.visibility = View.GONE
         Thread {
-            val (ytTitle, ytAuthor) = fetchVideoMeta(vid)
-            downloadAudioInsideWebView(vid) { localFile ->
-                if (localFile != null) {
-                    fetchedLinkTrack = OnlineTrack(ytTitle, ytAuthor, "Exact Audio", vid)
-                    fetchedLinkLocalPath = localFile.absolutePath
-                    tvPreviewTitle.text = ytTitle
-                    tvPreviewSub.text = "$ytAuthor • Downloaded & Ready"
-                    tvLinkStatus.text = "Song ready! Tap '+ Add to 8D Playlist'"
+            val resolved = extractAudioWithNewPipe(vid)
+            post {
+                if (resolved != null) {
+                    fetchedLinkTrack = resolved.first
+                    fetchedLinkAudioUrl = resolved.second
+                    tvPreviewTitle.text = resolved.first.title
+                    tvPreviewSub.text = "${resolved.first.author} • ${resolved.first.durationText}"
+                    tvLinkStatus.text = "Song unlocked! Tap '+ Add to 8D Playlist'"
                     linkPreviewCard.visibility = View.VISIBLE
                 } else {
-                    tvLinkStatus.text = "Could not download audio. Tap 'Fetch Song' again."
+                    tvLinkStatus.text = "Could not extract audio from this link. Try another."
                 }
             }
         }.start()
@@ -679,14 +605,17 @@ class OnlineSectionView(
 
     private fun directConvertFromSearch(track: OnlineTrack) {
         if (!isOnline()) { checkNetworkAndRefresh(); return }
-        tvSearchStatus.text = "Downloading '${track.title}' silently..."
-        downloadAudioInsideWebView(track.videoId) { localFile ->
-            if (localFile != null) {
-                tvSearchStatus.text = "Converting '${track.title}' to 8D..."
-                onConvertStreamUrl(track.title, "LOCAL_FILE:${localFile.absolutePath}")
-            } else {
-                tvSearchStatus.text = "Download timed out. Tap '+ 8D' again."
+        tvSearchStatus.text = "Unlocking '${track.title}'..."
+        Thread {
+            val res = extractAudioWithNewPipe(track.videoId)
+            post {
+                if (res != null) {
+                    tvSearchStatus.text = "Downloading & converting '${track.title}'..."
+                    onConvertStreamUrl(track.title, res.second)
+                } else {
+                    tvSearchStatus.text = "Could not extract audio. Try another result."
+                }
             }
-        }
+        }.start()
     }
 }
