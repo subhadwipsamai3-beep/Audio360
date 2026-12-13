@@ -36,21 +36,45 @@ object AudioCompressor {
         onProgress: (Int) -> Unit,
         onChunkReady: (ByteArray, Int) -> Boolean
     ): Boolean {
-        val tempDownload = File(outM4aFile.parentFile, "dl_${System.currentTimeMillis()}.tmp")
+        val tempDownload = File(outM4aFile.parentFile, "dl_${System.currentTimeMillis()}.m4a")
         return try {
-            val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 12000
-                readTimeout = 20000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:134.0) Gecko/20100101 Firefox/134.0")
-                setRequestProperty("Accept", "*/*")
-                setRequestProperty("Range", "bytes=0-")
-            }
-            if (conn.responseCode !in 200..299) return false
+            val cleanStreamUrl = streamUrl
+                .replace(Regex("&range=[0-9-]+"), "")
+                .replace(Regex("&rn=[0-9]+"), "")
+                .replace(Regex("&rbuf=[0-9]+"), "")
 
+            val userAgents = listOf(
+                "com.google.android.apps.youtube.vr.oculus/1.65.09 (Linux; U; Android 14; Quest 3 Build/UP1A.231005.007.A1) gzip",
+                "com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 18_3_0 like Mac OS X;)",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
+            )
+
+            var activeConn: HttpURLConnection? = null
+            for (ua in userAgents) {
+                try {
+                    val c = (URL(cleanStreamUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 12000
+                        readTimeout = 20000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", ua)
+                        setRequestProperty("Accept", "*/*")
+                        setRequestProperty("Origin", "https://www.youtube." + "com")
+                        setRequestProperty("Referer", "https://www.youtube." + "com/")
+                    }
+                    if (c.responseCode in 200..299) {
+                        activeConn = c
+                        break
+                    } else {
+                        c.disconnect()
+                    }
+                } catch (_: Exception) {}
+            }
+
+            val conn = activeConn ?: return false
             val totalBytes = conn.contentLength.toLong()
             var downloaded = 0L
             var lastReported = -1
+
             conn.inputStream.use { input ->
                 FileOutputStream(tempDownload).use { output ->
                     val buf = ByteArray(65536)
@@ -59,12 +83,14 @@ object AudioCompressor {
                         if (r <= 0) break
                         output.write(buf, 0, r)
                         downloaded += r
-                        if (totalBytes > 0) {
-                            val dlPct = ((downloaded * 35L) / totalBytes).toInt().coerceIn(1, 35)
-                            if (dlPct != lastReported) {
-                                lastReported = dlPct
-                                onProgress(dlPct)
-                            }
+                        val dlPct = if (totalBytes > 0) {
+                            ((downloaded * 35L) / totalBytes).toInt().coerceIn(1, 35)
+                        } else {
+                            (1 + (downloaded / 100_000L).toInt()).coerceIn(1, 35)
+                        }
+                        if (dlPct != lastReported) {
+                            lastReported = dlPct
+                            onProgress(dlPct)
                         }
                     }
                 }
