@@ -2,722 +2,562 @@ package com.example.audio360
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
-import android.content.Intent
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.net.Uri
-import android.os.Build
-import android.os.Bundle
-import android.os.Environment
-import android.os.Handler
-import android.os.Looper
+import android.os.*
 import android.text.TextUtils
 import android.view.*
 import android.widget.*
 import java.io.File
-import java.io.FileOutputStream
-import java.util.Locale
+import kotlin.math.sin
 
 class MainActivity : Activity() {
-    private external fun reset8DEngine()
-    private external fun processChunkInRam(chunk: ByteArray, byteLen: Int): Boolean
-    private external fun requestStop()
-
-    companion object { init { System.loadLibrary("audio360") } }
-
-    private var cancel = false
-    private lateinit var tvSubInfo: TextView
-    private lateinit var tvSt: TextView
-    private lateinit var tvPct: TextView
-    private lateinit var progBar: ProgressBar
-    private lateinit var progBox: LinearLayout
-    private lateinit var btnConvertCard: View
-    private lateinit var btnStopCard: View
-
-    private var activeTab = 0
+    private lateinit var tvSt: TextView; private lateinit var tvSong: TextView
+    private lateinit var progBox: LinearLayout; private lateinit var progBar: ProgressBar; private lateinit var tvProgPct: TextView
+    private lateinit var bConv: SideGlowBtn; private lateinit var bStop: SideGlowBtn
     private lateinit var wheelView: WheelPlaylistView
+    private lateinit var bPrev: MiniBtn; private lateinit var bPlay: MiniBtn; private lateinit var bNext: MiniBtn
+    private lateinit var bRep: MiniBtn; private lateinit var bList: MiniBtn
+    private lateinit var sb: SeekBar; private lateinit var tvCur: TextView; private lateinit var tvTot: TextView
+
+    private lateinit var homeContent: LinearLayout
     private lateinit var onlineView: OnlineSectionView
-    private lateinit var bottomNavView: View
+    private lateinit var navHomeBtn: NavTabBtn
+    private lateinit var navOnlineBtn: NavTabBtn
 
-    private lateinit var tvSongTitle: TextView
-    private lateinit var tvTimeCur: TextView
-    private lateinit var tvTimeTot: TextView
-    private lateinit var seekSong: SeekBar
-    private lateinit var btnLoop: TextView
-    private lateinit var btnPrev: TextView
-    private lateinit var btnPlayPause: TextView
-    private lateinit var btnNext: TextView
+    private lateinit var drawerOverlay: FrameLayout
+    private lateinit var drawerPanel: LinearLayout
+    private lateinit var tvDrawerStorage: TextView
+    private lateinit var auroraView: AuroraOverlayView
 
-    private val playlist = mutableListOf<File>()
-    private var currentIndex = -1
     private var mp: MediaPlayer? = null
-    private var isSeeking = false
-    private var isLooping = false
-    private var isConverting = false
-    private val uiHandler = Handler(Looper.getMainLooper())
+    private var playlist: List<File> = emptyList()
+    private var curIdx = 0
+    private var loaded = false; private var repeatOne = false
+    @Volatile private var cancel = false
+    private val hnd = Handler(Looper.getMainLooper())
 
-    private val progressUpdater = object : Runnable {
+    external fun requestStop()
+    external fun reset8DEngine()
+    external fun processChunkInRam(chunkArr: ByteArray, byteLen: Int): Boolean
+
+    private val tick = object : Runnable {
         override fun run() {
-            val player = mp
-            if (player != null) {
-                try {
-                    if (player.isPlaying && !isSeeking) {
-                        val cur = player.currentPosition
-                        val tot = player.duration
-                        if (tot > 0) {
-                            seekSong.max = tot
-                            seekSong.progress = cur
-                            tvTimeCur.text = formatMs(cur)
-                            tvTimeTot.text = formatMs(tot)
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-            uiHandler.postDelayed(this, 300)
+            try {
+                mp?.let { if (it.isPlaying) { sb.progress = it.currentPosition; tvCur.text = fmt(it.currentPosition) } }
+            } catch (_: Exception) {}
+            hnd.postDelayed(this, 250)
         }
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.action == MotionEvent.ACTION_DOWN && ::auroraView.isInitialized) {
+            auroraView.spawnBurst(ev.rawX, ev.rawY)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onCreate(s: Bundle?) {
+        super.onCreate(s)
+        cacheDir.listFiles()?.forEach { it.delete() }
+        PlaylistManager.installSampleIfFirstLaunch(this)
+
+        val perms = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= 33) {
-            val perms = mutableListOf<String>()
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                perms.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            if (checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                perms.add(Manifest.permission.READ_MEDIA_AUDIO)
-            }
-            if (perms.isNotEmpty()) requestPermissions(perms.toTypedArray(), 99)
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+            if (checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) perms.add(Manifest.permission.READ_MEDIA_AUDIO)
         } else {
-            if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 99)
-            }
+            if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
+        if (perms.isNotEmpty()) requestPermissions(perms.toTypedArray(), 202)
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(38, 36, 38, 24)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#0B0F1A"), Color.parseColor("#111827"), Color.parseColor("#090D16"))
-            )
-            // Keep bottom navigation bar safely above Android system buttons
-            setOnApplyWindowInsetsListener { v, insets ->
-                @Suppress("DEPRECATION")
-                val topInset = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.systemBars()).top else insets.systemWindowInsetTop
-                @Suppress("DEPRECATION")
-                val botInset = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.systemBars()).bottom else insets.systemWindowInsetBottom
-                v.setPadding(38, maxOf(36, topInset + 12), 38, maxOf(24, botInset + 14))
-                insets
-            }
+        val frameRoot = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0B0E1A")); fitsSystemWindows = true }
+        val mainCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 16, 28, 22) }
+
+        val topBar = RelativeLayout(this).apply { setPadding(10, 4, 10, 10) }
+        val headerCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = RelativeLayout.LayoutParams(-2, -2).apply { addRule(RelativeLayout.CENTER_IN_PARENT) }
         }
-
-        // Top Header with Headphone Waveform Logo + "8D AUDIO CONVERTER" + Menu
-        val headerBox = RelativeLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 18 }
-        }
-
-        val centerHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            layoutParams = RelativeLayout.LayoutParams(-2, -2).apply { addRule(RelativeLayout.CENTER_HORIZONTAL) }
-        }
-
         val logoView = object : View(this) {
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
             override fun onDraw(c: Canvas) {
-                val cx = width / 2f; val cy = height / 2f + 4f
-                p.style = Paint.Style.STROKE; p.strokeWidth = 3.5f; p.color = Color.parseColor("#38BDF8")
-                c.drawArc(RectF(cx - 28f, cy - 22f, cx + 28f, cy + 24f), 185f, 170f, false, p)
-                p.style = Paint.Style.FILL; p.color = Color.parseColor("#EC4899")
-                c.drawRoundRect(RectF(cx - 34f, cy - 2f, cx - 22f, cy + 16f), 6f, 6f, p)
-                c.drawRoundRect(RectF(cx + 22f, cy - 2f, cx + 34f, cy + 16f), 6f, 6f, p)
-                val bars = floatArrayOf(8f, 18f, 12f, 22f, 10f, 16f, 8f)
-                p.color = Color.parseColor("#60A5FA")
-                for (i in bars.indices) {
-                    val bx = cx - 48f + i * 16f
-                    c.drawLine(bx, cy + 4f - bars[i] / 2f, bx, cy + 4f + bars[i] / 2f, p)
+                val cx = width / 2f; val cy = height / 2f + 8f
+                p.style = Paint.Style.STROKE; p.strokeWidth = 5.5f; p.color = Color.parseColor("#38BDF8")
+                c.drawArc(RectF(cx - 28f, cy - 28f, cx + 28f, cy + 28f), 180f, 180f, false, p)
+                p.style = Paint.Style.FILL; p.color = Color.parseColor("#818CF8")
+                c.drawRoundRect(RectF(cx - 35f, cy - 3f, cx - 23f, cy + 18f), 6f, 6f, p)
+                c.drawRoundRect(RectF(cx + 23f, cy - 3f, cx + 35f, cy + 18f), 6f, 6f, p)
+                p.strokeWidth = 3.5f; val ha = floatArrayOf(8f, 18f, 12f, 22f, 10f)
+                for (i in ha.indices) {
+                    val o = 46f + i * 10f
+                    p.color = if (i % 2 == 0) Color.parseColor("#38BDF8") else Color.parseColor("#F472B6")
+                    c.drawLine(cx - o, cy - ha[i] / 2, cx - o, cy + ha[i] / 2, p)
+                    c.drawLine(cx + o, cy - ha[i] / 2, cx + o, cy + ha[i] / 2, p)
                 }
             }
-        }.apply { layoutParams = LinearLayout.LayoutParams(160, 56) }
+        }.apply { layoutParams = LinearLayout.LayoutParams(280, 82) }
 
-        val tvMainTitle = TextView(this).apply {
-            text = "8D AUDIO\nCONVERTER"
-            textSize = 18f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setLineSpacing(2f, 1.0f)
+        val t1 = TextView(this).apply { text = "8D AUDIO CONVERTER"; textSize = 20f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE); gravity = Gravity.CENTER }
+        tvSt = TextView(this).apply { text = "● Status: Ready"; textSize = 12f; setTextColor(Color.parseColor("#38BDF8")); gravity = Gravity.CENTER; setPadding(0, 2, 0, 0) }
+        headerCol.addView(logoView); headerCol.addView(t1); headerCol.addView(tvSt)
+
+        val btnDots = TextView(this).apply {
+            text = "⋮"; textSize = 30f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(24, 6, 20, 6)
+            layoutParams = RelativeLayout.LayoutParams(-2, -2).apply { addRule(RelativeLayout.ALIGN_PARENT_END); addRule(RelativeLayout.CENTER_VERTICAL) }
+            setOnClickListener { openRightDrawer() }
         }
+        topBar.addView(headerCol); topBar.addView(btnDots)
 
-        tvSubInfo = TextView(this).apply {
-            text = "• 0 Songs • 0.0 MB"
-            textSize = 11.5f
-            setTextColor(Color.parseColor("#38BDF8"))
-            gravity = Gravity.CENTER
-            setPadding(0, 6, 0, 0)
-        }
-
-        centerHeader.addView(logoView); centerHeader.addView(tvMainTitle); centerHeader.addView(tvSubInfo)
-
-        val btnMenu = TextView(this).apply {
-            text = "⋮"
-            textSize = 24f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            layoutParams = RelativeLayout.LayoutParams(80, 80).apply { addRule(RelativeLayout.ALIGN_PARENT_RIGHT) }
-            setOnClickListener { confirmDeleteCurrent() }
-        }
-        headerBox.addView(centerHeader); headerBox.addView(btnMenu)
-
-        // Big Waveform Action Cards ("Convert Audio" & "Stop Convert")
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(-1, 185).apply { bottomMargin = 10 }
-        }
-
-        btnConvertCard = object : View(this) {
-            val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textAlign = Paint.Align.CENTER; textSize = 33f; color = Color.WHITE
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            }
-            override fun onDraw(c: Canvas) {
-                val w = width.toFloat(); val h = height.toFloat()
-                p.style = Paint.Style.FILL
-                p.shader = LinearGradient(0f, 0f, w, h, Color.parseColor("#E11D48"), Color.parseColor("#9D174D"), Shader.TileMode.CLAMP)
-                c.drawRoundRect(RectF(2f, 2f, w - 2f, h - 2f), 42f, 42f, p)
-                p.shader = null
-                p.style = Paint.Style.STROKE; p.strokeWidth = 2.5f; p.color = Color.parseColor("#FB7185")
-                c.drawRoundRect(RectF(2f, 2f, w - 2f, h - 2f), 42f, 42f, p)
-                // Decorative waveform bars
-                p.strokeWidth = 3f; p.color = Color.argb(55, 255, 255, 255)
-                var x = 24f; var idx = 0
-                while (x < w - 24f) {
-                    val bh = 16f + ((idx * 19) % 44)
-                    c.drawLine(x, h / 2f - bh / 2f, x, h / 2f + bh / 2f, p)
-                    x += 12f; idx++
-                }
-                c.drawText("Convert Audio", w / 2f, h / 2f + 12f, tp)
-            }
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { rightMargin = 12 }
-            setOnClickListener {
-                if (!isConverting) {
-                    SmartSongPicker.show(this@MainActivity) { chosenUris ->
-                        if (chosenUris.isNotEmpty()) convertUris(chosenUris)
-                    }
-                }
-            }
-        }
-
-        btnStopCard = object : View(this) {
-            val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textAlign = Paint.Align.CENTER; textSize = 33f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            }
-            override fun onDraw(c: Canvas) {
-                val w = width.toFloat(); val h = height.toFloat()
-                p.style = Paint.Style.FILL
-                p.color = if (isConverting) Color.parseColor("#1E3A8A") else Color.parseColor("#132043")
-                c.drawRoundRect(RectF(2f, 2f, w - 2f, h - 2f), 42f, 42f, p)
-                p.style = Paint.Style.STROKE; p.strokeWidth = 2.5f
-                p.color = if (isConverting) Color.parseColor("#38BDF8") else Color.parseColor("#1E3A8A")
-                c.drawRoundRect(RectF(2f, 2f, w - 2f, h - 2f), 42f, 42f, p)
-                p.strokeWidth = 3f; p.color = Color.argb(35, 148, 163, 184)
-                var x = 24f; var idx = 0
-                while (x < w - 24f) {
-                    val bh = 14f + ((idx * 17) % 38)
-                    c.drawLine(x, h / 2f - bh / 2f, x, h / 2f + bh / 2f, p)
-                    x += 12f; idx++
-                }
-                tp.color = if (isConverting) Color.WHITE else Color.parseColor("#64748B")
-                c.drawText("Stop Convert", w / 2f, h / 2f + 12f, tp)
-            }
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = 12 }
-            setOnClickListener {
-                if (isConverting) {
-                    cancel = true; requestStop()
-                    tvSt.text = "• Stopping safely..."
-                }
-            }
-        }
-        actionRow.addView(btnConvertCard); actionRow.addView(btnStopCard)
-
-        // Progress Bar (Shown during conversion)
         progBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding(12, 6, 12, 6)
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE; setPadding(20, 12, 20, 14)
+            background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 36f; setStroke(2, Color.parseColor("#38BDF8")) }
+            layoutParams = LinearLayout.LayoutParams(-1, 112).apply { bottomMargin = 12 }
         }
-        val progTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tvSt = TextView(this).apply {
-            text = "• Ready"; textSize = 12f; setTextColor(Color.parseColor("#38BDF8"))
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        tvProgPct = TextView(this).apply {
+            text = "Preparing 8D Engine... 0%"; textSize = 13f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#38BDF8"))
+            isSingleLine = true; ellipsize = TextUtils.TruncateAt.END; setPadding(0, 0, 0, 6)
         }
-        tvPct = TextView(this).apply {
-            text = "0%"; textSize = 12f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE)
-        }
-        progTop.addView(tvSt); progTop.addView(tvPct)
         progBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100; progress = 0
-            layoutParams = LinearLayout.LayoutParams(-1, 12).apply { topMargin = 6 }
+            max = 100; progress = 0; layoutParams = LinearLayout.LayoutParams(-1, 22)
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#F43F5E"))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#334155"))
         }
-        progBox.addView(progTop); progBox.addView(progBar)
+        progBox.addView(tvProgPct); progBox.addView(progBar)
 
-        // Main Center Area (WheelPlaylistView on Home, OnlineSectionView on Online)
-        val contentFrame = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = 4; bottomMargin = 8 }
+        // Home Section Content
+        homeContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         }
+
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 4, 0, 10) }
+        bConv = SideGlowBtn(this, "Convert Audio", "#BE185D", "#F43F5E").apply { layoutParams = LinearLayout.LayoutParams(0, 270, 1f).apply { rightMargin = 10 } }
+        bStop = SideGlowBtn(this, "Stop Convert", "#1D4ED8", "#60A5FA").apply { layoutParams = LinearLayout.LayoutParams(0, 270, 1f).apply { leftMargin = 10 }; isEnabled = false; alpha = 0.42f }
+        btnRow.addView(bConv); btnRow.addView(bStop)
 
         wheelView = WheelPlaylistView(this).apply {
-            onPlaySongAt = { idx ->
-                if (idx == currentIndex && mp != null) togglePlayPause()
-                else playAtIndex(idx)
-            }
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            onPlaySongAt = { idx -> if (idx == curIdx && mp?.isPlaying == true) pausePlayback() else playAtIndex(idx) }
         }
 
-        onlineView = OnlineSectionView(this) { songTitle, streamUrl ->
-            convertOnlineUrl(songTitle, streamUrl)
-        }.apply { visibility = View.GONE }
-
-        contentFrame.addView(wheelView)
-        contentFrame.addView(onlineView)
-
-        // Song Title + Seekbar + Player Controls (Above Bottom Nav)
-        tvSongTitle = TextView(this).apply {
-            text = "Demo_360_8D_Experience (360° 8D)"
-            textSize = 13.5f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#38BDF8"))
-            gravity = Gravity.CENTER; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END
-            setPadding(12, 2, 12, 6)
+        tvSong = TextView(this).apply {
+            text = "Select a song from playlist"; textSize = 14f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#38BDF8"))
+            isSingleLine = true; ellipsize = TextUtils.TruncateAt.MARQUEE; marqueeRepeatLimit = -1; isSelected = true; gravity = Gravity.CENTER
+            setPadding(12, 6, 12, 10)
         }
-
-        val timeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(4, 0, 4, 6)
-        }
-        tvTimeCur = TextView(this).apply { text = "00:00"; textSize = 11f; setTextColor(Color.parseColor("#94A3B8")) }
-        seekSong = SeekBar(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = 8; rightMargin = 8 }
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    if (fromUser) tvTimeCur.text = formatMs(p)
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) { isSeeking = true }
-                override fun onStopTrackingTouch(sb: SeekBar?) {
-                    isSeeking = false
-                    try { mp?.seekTo(sb?.progress ?: 0) } catch (_: Exception) {}
-                }
-            })
-        }
-        tvTimeTot = TextView(this).apply { text = "00:00"; textSize = 11f; setTextColor(Color.parseColor("#94A3B8")) }
-        timeRow.addView(tvTimeCur); timeRow.addView(seekSong); timeRow.addView(tvTimeTot)
 
         val ctrlCard = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-            setPadding(16, 12, 16, 12)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#111729")); cornerRadius = 46f; setStroke(2, Color.parseColor("#232E4D"))
-            }
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 14 }
+            orientation = LinearLayout.VERTICAL; setPadding(22, 20, 22, 20)
+            background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 46f; setStroke(2, Color.parseColor("#334155")) }
         }
+        val seekRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        tvCur = TextView(this).apply { text = "00:00"; setTextColor(Color.parseColor("#94A3B8")); textSize = 11.5f }
+        sb = SeekBar(this).apply { isEnabled = false; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+        tvTot = TextView(this).apply { text = "00:00"; setTextColor(Color.parseColor("#94A3B8")); textSize = 11.5f }
+        seekRow.addView(tvCur); seekRow.addView(sb); seekRow.addView(tvTot)
 
-        btnLoop = TextView(this).apply {
-            text = "↻"; textSize = 19f; setTextColor(Color.parseColor("#94A3B8")); gravity = Gravity.CENTER
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1E293B")) }
-            layoutParams = LinearLayout.LayoutParams(88, 88).apply { rightMargin = 22 }
-            setOnClickListener {
-                isLooping = !isLooping
-                mp?.isLooping = isLooping
-                setTextColor(if (isLooping) Color.parseColor("#38BDF8") else Color.parseColor("#94A3B8"))
-            }
-        }
-        btnPrev = TextView(this).apply {
-            text = "|◀"; textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1E293B")) }
-            layoutParams = LinearLayout.LayoutParams(92, 92).apply { rightMargin = 22 }
-            setOnClickListener {
-                if (playlist.isNotEmpty()) {
-                    val prev = if (currentIndex <= 0) playlist.size - 1 else currentIndex - 1
-                    playAtIndex(prev)
-                }
-            }
-        }
-        btnPlayPause = TextView(this).apply {
-            text = "▶"; textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL; setColor(Color.parseColor("#4F46E5")); setStroke(2, Color.parseColor("#818CF8"))
-            }
-            layoutParams = LinearLayout.LayoutParams(112, 112).apply { rightMargin = 22 }
-            setOnClickListener { togglePlayPause() }
-        }
-        btnNext = TextView(this).apply {
-            text = "▶|"; textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1E293B")) }
-            layoutParams = LinearLayout.LayoutParams(92, 92).apply { rightMargin = 22 }
-            setOnClickListener {
-                if (playlist.isNotEmpty()) {
-                    val next = if (currentIndex + 1 >= playlist.size) 0 else currentIndex + 1
-                    playAtIndex(next)
-                }
-            }
-        }
-        val btnDeleteIcon = TextView(this).apply {
-            text = "🗑"; textSize = 17f; setTextColor(Color.parseColor("#FCA5A5")); gravity = Gravity.CENTER
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#2A1621")) }
-            layoutParams = LinearLayout.LayoutParams(88, 88)
-            setOnClickListener { confirmDeleteCurrent() }
-        }
-        ctrlCard.addView(btnLoop); ctrlCard.addView(btnPrev); ctrlCard.addView(btnPlayPause); ctrlCard.addView(btnNext); ctrlCard.addView(btnDeleteIcon)
+        val btnBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, 14, 0, 0) }
+        bRep = MiniBtn(this, 1, "#1E293B", "#475569", 94, 90)
+        bPrev = MiniBtn(this, 5, "#1E293B", "#475569", 98, 90)
+        bPlay = MiniBtn(this, 2, "#4F46E5", "#A5B4FC", 112, 112)
+        bNext = MiniBtn(this, 6, "#1E293B", "#475569", 98, 90)
+        bList = MiniBtn(this, 7, "#1E293B", "#38BDF8", 94, 90)
+        btnBar.addView(bRep); btnBar.addView(bPrev); btnBar.addView(bPlay); btnBar.addView(bNext); btnBar.addView(bList)
 
-        // Bottom Tab Bar ("Home" | "Online") safely positioned above system bar
-        bottomNavView = object : View(this) {
-            val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textAlign = Paint.Align.CENTER; textSize = 29f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            }
-            override fun onTouchEvent(ev: MotionEvent): Boolean {
-                if (ev.action == MotionEvent.ACTION_UP) {
-                    switchTab(if (ev.x < width / 2f) 0 else 1)
-                    return true
-                }
-                return true
-            }
-            override fun onDraw(c: Canvas) {
-                val w = width.toFloat(); val h = height.toFloat()
-                p.style = Paint.Style.FILL; p.color = Color.parseColor("#0F1526")
-                c.drawRoundRect(RectF(0f, 0f, w, h), 44f, 44f, p)
-                p.style = Paint.Style.STROKE; p.strokeWidth = 2f; p.color = Color.parseColor("#232E4D")
-                c.drawRoundRect(RectF(1f, 1f, w - 1f, h - 1f), 44f, 44f, p)
+        ctrlCard.addView(seekRow); ctrlCard.addView(btnBar)
+        homeContent.addView(btnRow); homeContent.addView(wheelView); homeContent.addView(tvSong); homeContent.addView(ctrlCard)
 
-                val half = w / 2f
-                val activeRect = if (activeTab == 0) RectF(8f, 8f, half - 4f, h - 8f) else RectF(half + 4f, 8f, w - 8f, h - 8f)
-                p.style = Paint.Style.FILL; p.color = Color.parseColor("#16203A")
-                c.drawRoundRect(activeRect, 36f, 36f, p)
-                p.style = Paint.Style.STROKE; p.strokeWidth = 2.5f; p.color = Color.parseColor("#38BDF8")
-                c.drawRoundRect(activeRect, 36f, 36f, p)
-
-                tp.color = if (activeTab == 0) Color.WHITE else Color.parseColor("#64748B")
-                c.drawText("⌂  Home", half / 2f, h / 2f + 10f, tp)
-                tp.color = if (activeTab == 1) Color.WHITE else Color.parseColor("#64748B")
-                c.drawText("🌐  Online", half + half / 2f, h / 2f + 10f, tp)
-            }
+        // Online Section Content
+        onlineView = OnlineSectionView(this) { songTitle, streamUrl ->
+            switchTab(isOnlineTab = false)
+            convertOnlineStream(songTitle, streamUrl)
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(-1, 102)
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            visibility = View.GONE
         }
 
-        root.addView(headerBox); root.addView(actionRow); root.addView(progBox)
-        root.addView(contentFrame); root.addView(tvSongTitle); root.addView(timeRow)
-        root.addView(ctrlCard); root.addView(bottomNavView)
-        setContentView(root)
+        // Bottom Navigation Bar (Home & Earth/Online)
+        val bottomNav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            setPadding(24, 12, 24, 12)
+            background = GradientDrawable().apply { setColor(Color.parseColor("#14192D")); cornerRadius = 60f; setStroke(2, Color.parseColor("#25304A")) }
+            layoutParams = LinearLayout.LayoutParams(-1, 126).apply { topMargin = 14 }
+        }
+        navHomeBtn = NavTabBtn(this, isHome = true).apply {
+            isSelectedTab = true
+            layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { rightMargin = 12 }
+            setOnClickListener { switchTab(isOnlineTab = false) }
+        }
+        navOnlineBtn = NavTabBtn(this, isHome = false).apply {
+            isSelectedTab = false
+            layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = 12 }
+            setOnClickListener { switchTab(isOnlineTab = true) }
+        }
+        bottomNav.addView(navHomeBtn); bottomNav.addView(navOnlineBtn)
 
-        recoverAllUserSongsAndDemo()
+        mainCol.addView(topBar); mainCol.addView(progBox); mainCol.addView(homeContent); mainCol.addView(onlineView); mainCol.addView(bottomNav)
+
+        drawerOverlay = FrameLayout(this).apply { setBackgroundColor(Color.argb(150, 0, 0, 0)); visibility = View.GONE; setOnClickListener { closeRightDrawer() } }
+        drawerPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#14192D")); setPadding(44, 60, 44, 44); isClickable = true
+            layoutParams = FrameLayout.LayoutParams(620, -1, Gravity.END)
+        }
+        val dTitle = TextView(this).apply { text = "Settings & Storage"; textSize = 19f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE) }
+        tvDrawerStorage = TextView(this).apply { text = "Storage: 0 Songs"; textSize = 13.5f; setTextColor(Color.parseColor("#38BDF8")); setPadding(0, 14, 0, 40) }
+        val dBtnOpen = Button(this).apply {
+            text = "Open Playlist"; setTextColor(Color.WHITE); isAllCaps = false
+            background = GradientDrawable().apply { setColor(Color.parseColor("#1D4ED8")); cornerRadius = 40f }
+            setOnClickListener { closeRightDrawer(); PlaylistSheetHelper.showPlaylistSheet(this@MainActivity, true, { idx -> playAtIndex(idx) }, { refreshPlaylist() }) }
+        }
+        val dBtnDel = Button(this).apply {
+            text = "Delete Whole Playlist"; setTextColor(Color.WHITE); isAllCaps = false
+            background = GradientDrawable().apply { setColor(Color.parseColor("#991B1B")); cornerRadius = 40f }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 24 }
+            setOnClickListener { closeRightDrawer(); PlaylistSheetHelper.confirmDeleteWholePlaylist(this@MainActivity) { refreshPlaylist() } }
+        }
+        drawerPanel.addView(dTitle); drawerPanel.addView(tvDrawerStorage); drawerPanel.addView(dBtnOpen); drawerPanel.addView(dBtnDel)
+        drawerOverlay.addView(drawerPanel)
+
+        auroraView = AuroraOverlayView(this)
+        frameRoot.addView(mainCol); frameRoot.addView(drawerOverlay); frameRoot.addView(auroraView)
+        setContentView(frameRoot)
+
+        try { System.loadLibrary("audio360"); loaded = true } catch (e: Throwable) { tvSt.text = "● Engine Error"; bConv.isEnabled = false }
+
+        bConv.setOnClickListener {
+            if (loaded) {
+                SmartSongPicker.show(this) { uris -> convertBatch(uris) }
+            }
+        }
+        bStop.setOnClickListener { cancel = true; requestStop(); tvSt.text = "● Stopping..."; bStop.isEnabled = false; bStop.alpha = 0.42f }
+        bPlay.setOnClickListener { togglePlay() }
+        bPrev.setOnClickListener { playPrevSong() }
+        bNext.setOnClickListener { playNextSong() }
+        bRep.setOnClickListener {
+            repeatOne = !repeatOne; bRep.act = repeatOne; bRep.invalidate()
+            Toast.makeText(this, if (repeatOne) "Repeat One Song" else "Loop All Songs", Toast.LENGTH_SHORT).show()
+        }
+        bList.setOnClickListener { PlaylistSheetHelper.showPlaylistSheet(this, false, { idx -> playAtIndex(idx) }, { refreshPlaylist() }) }
+
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { if (u) { mp?.seekTo(p); tvCur.text = fmt(p); syncIsland() } }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+
         refreshPlaylist()
-        uiHandler.post(progressUpdater)
+        UpdateChecker.checkForUpdate(this)
     }
-
-    private fun switchTab(tab: Int) {
-        if (activeTab == tab) return
-        activeTab = tab
-        bottomNavView.invalidate()
-        if (tab == 0) {
-            onlineView.visibility = View.GONE
-            wheelView.visibility = View.VISIBLE
-        } else {
-            wheelView.visibility = View.GONE
-            onlineView.checkNetworkAndRefresh()
+    private fun switchTab(isOnlineTab: Boolean) {
+        navHomeBtn.isSelectedTab = !isOnlineTab; navHomeBtn.invalidate()
+        navOnlineBtn.isSelectedTab = isOnlineTab; navOnlineBtn.invalidate()
+        if (isOnlineTab) {
+            homeContent.visibility = View.GONE
             onlineView.visibility = View.VISIBLE
+            onlineView.checkNetworkAndRefresh()
+        } else {
+            onlineView.visibility = View.GONE
+            homeContent.visibility = View.VISIBLE
         }
     }
 
-    private fun get8DFolder(): File {
-        val dir = File(filesDir, "Audio360_8D")
-        if (!dir.exists()) dir.mkdirs()
-        return dir
+    private fun openRightDrawer() {
+        tvDrawerStorage.text = "Storage Used: ${PlaylistManager.getStorageUsedText(this)}"
+        drawerOverlay.visibility = View.VISIBLE; drawerPanel.translationX = 620f
+        drawerPanel.animate().translationX(0f).setDuration(220).start()
     }
 
-    // Recovers all previous songs from filesDir root, 8D_Songs, and Music/Audio360 + Demo_360_8D_Experience
-    private fun recoverAllUserSongsAndDemo() {
-        val targetDir = get8DFolder()
-        val scanDirs = mutableListOf(
-            filesDir,
-            File(filesDir, "8D_Songs"),
-            File(filesDir, "8D_Output"),
-            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "Audio360")
-        )
-        for (dir in scanDirs) {
-            if (dir.exists() && dir.isDirectory && dir.absolutePath != targetDir.absolutePath) {
-                dir.listFiles()?.forEach { f ->
-                    if (f.isFile && (f.name.endsWith(".m4a") || f.name.endsWith(".wav") || f.name.endsWith(".mp3"))) {
-                        val dest = File(targetDir, f.name)
-                        if (!dest.exists()) {
-                            try { f.copyTo(dest, overwrite = false) } catch (_: Exception) {}
-                        }
-                    }
-                }
-            }
-        }
-        // Ensure Demo_360_8D_Experience is always available if raw demo exists
-        val demoFile = File(targetDir, "Demo_360_8D_Experience.m4a")
-        if (!demoFile.exists()) {
-            val rawRes = listOf("demo_360_8d_experience", "demo_song", "demo")
-            for (rName in rawRes) {
-                val id = resources.getIdentifier(rName, "raw", packageName)
-                if (id != 0) {
-                    try {
-                        resources.openRawResource(id).use { inp ->
-                            FileOutputStream(demoFile).use { out -> inp.copyTo(out) }
-                        }
-                    } catch (_: Exception) {}
-                    break
-                }
-            }
-        }
+    private fun closeRightDrawer() {
+        drawerPanel.animate().translationX(620f).setDuration(180).withEndAction { drawerOverlay.visibility = View.GONE }.start()
     }
+
+    private fun playPrevSong() { if (playlist.isNotEmpty()) playAtIndex(if (curIdx - 1 < 0) playlist.size - 1 else curIdx - 1) }
+    private fun playNextSong() { if (playlist.isNotEmpty()) playAtIndex((curIdx + 1) % playlist.size) }
 
     private fun refreshPlaylist() {
-        val files = get8DFolder().listFiles { f ->
-            f.isFile && (f.name.endsWith(".m4a") || f.name.endsWith(".wav") || f.name.endsWith(".mp3"))
-        }?.sortedWith(compareBy({ !it.name.startsWith("Demo_360") }, { it.lastModified() })) ?: emptyList()
-
-        playlist.clear()
-        playlist.addAll(files)
-        val totalBytes = playlist.sumOf { it.length() }
-        val mb = String.format(Locale.US, "%.1f", totalBytes / (1024.0 * 1024.0))
-        tvSubInfo.text = "• ${playlist.size} Songs • $mb MB"
-
-        wheelView.songs = playlist.toList()
-        wheelView.playingIndex = currentIndex
-        wheelView.isPlayingCurrent = try { mp?.isPlaying == true } catch (_: Exception) { false }
-        if (playlist.isNotEmpty() && currentIndex !in playlist.indices) {
-            tvSongTitle.text = "${playlist[0].nameWithoutExtension} (360° 8D)"
+        playlist = PlaylistManager.getAllSongs(this)
+        wheelView.songs = playlist
+        if (playlist.isEmpty()) {
+            stopAndClearPlayer()
+            tvSt.text = "● Ready (${PlaylistManager.getStorageUsedText(this)})"
+        } else {
+            tvSt.text = "● ${PlaylistManager.getStorageUsedText(this)}"
+            if (mp == null) prepareSongAt(0, autoStart = false)
         }
     }
 
-    private fun playAtIndex(idx: Int) {
+    private fun playAtIndex(idx: Int) { if (idx in playlist.indices) prepareSongAt(idx, autoStart = true) }
+
+    private fun prepareSongAt(idx: Int, autoStart: Boolean) {
         if (idx !in playlist.indices) return
+        curIdx = idx
         val file = playlist[idx]
-        try { mp?.stop(); mp?.release() } catch (_: Exception) {}
-        mp = null
+        wheelView.playingIndex = idx
+        wheelView.focusIndex(idx)
+        tvSong.text = "   ${file.nameWithoutExtension} (360° 8D)   "
+        tvSong.isSelected = true
+
+        hnd.removeCallbacks(tick)
+        val oldMp = mp; mp = null
+        try { oldMp?.stop() } catch (_: Exception) {}
+        try { oldMp?.release() } catch (_: Exception) {}
 
         try {
-            val player = MediaPlayer().apply {
+            val newMp = MediaPlayer().apply {
                 setDataSource(file.absolutePath)
-                isLooping = this@MainActivity.isLooping
                 prepare()
-                start()
+                isLooping = false
                 setOnCompletionListener {
-                    if (!this@MainActivity.isLooping && playlist.isNotEmpty()) {
-                        val next = (idx + 1) % playlist.size
-                        playAtIndex(next)
+                    if (repeatOne) {
+                        try { seekTo(0); sb.progress = 0; tvCur.text = "00:00"; start(); syncIsland() } catch (_: Exception) {}
+                    } else if (playlist.isNotEmpty()) {
+                        playAtIndex((curIdx + 1) % playlist.size)
+                    } else {
+                        pausePlayback()
                     }
                 }
             }
-            mp = player
-            currentIndex = idx
-            tvSongTitle.text = "${file.nameWithoutExtension} (360° 8D)"
-            btnPlayPause.text = "❚❚"
-            wheelView.playingIndex = idx
-            wheelView.isPlayingCurrent = true
-            wheelView.focusIndex(idx)
-            startBgService(file.nameWithoutExtension)
-        } catch (_: Exception) {
-            Toast.makeText(this, "Could not play audio", Toast.LENGTH_SHORT).show()
+            mp = newMp
+            sb.max = newMp.duration; sb.isEnabled = true; sb.progress = 0
+            tvTot.text = fmt(newMp.duration); tvCur.text = "00:00"
+            if (autoStart) startPlayback() else pausePlayback()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Cannot play this file", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun togglePlayPause() {
-        val player = mp
-        if (player == null) {
-            if (playlist.isNotEmpty()) playAtIndex(if (currentIndex in playlist.indices) currentIndex else 0)
-            return
-        }
+    private fun startPlayback() {
         try {
-            if (player.isPlaying) {
-                player.pause()
-                btnPlayPause.text = "▶"
-                wheelView.isPlayingCurrent = false
-            } else {
-                player.start()
-                btnPlayPause.text = "❚❚"
-                wheelView.isPlayingCurrent = true
+            mp?.let {
+                if (!it.isPlaying) {
+                    IslandHelper.requestFocus(this) { runOnUiThread { pausePlayback() } }
+                    it.start()
+                }
+                bPlay.act = true; bPlay.invalidate()
+                wheelView.playingIndex = curIdx; wheelView.isPlayingCurrent = true; wheelView.invalidate()
+                hnd.post(tick); syncIsland()
             }
         } catch (_: Exception) {}
     }
 
-    private fun confirmDeleteCurrent() {
-        if (currentIndex !in playlist.indices) {
-            Toast.makeText(this, "Select a song first", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val target = playlist[currentIndex]
-        AlertDialog.Builder(this)
-            .setTitle("Delete 8D Song?")
-            .setMessage("Remove '${target.nameWithoutExtension}' from playlist?")
-            .setPositiveButton("Delete") { _, _ ->
-                try { mp?.stop(); mp?.release() } catch (_: Exception) {}
-                mp = null
-                target.delete()
-                currentIndex = -1
-                tvTimeCur.text = "00:00"; tvTimeTot.text = "00:00"; seekSong.progress = 0
-                btnPlayPause.text = "▶"
-                refreshPlaylist()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun formatMs(ms: Int): String {
-        val totalSec = (ms / 1000).coerceAtLeast(0)
-        return String.format(Locale.US, "%02d:%02d", totalSec / 60, totalSec % 60)
-    }
-
-    private fun getCleanSongName(uri: Uri): String {
-        var name = ""
+    private fun pausePlayback() {
         try {
-            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) name = c.getString(0) ?: ""
-            }
+            mp?.let { if (it.isPlaying) it.pause() }
+            bPlay.act = false; bPlay.invalidate()
+            wheelView.isPlayingCurrent = false; wheelView.invalidate()
+            hnd.removeCallbacks(tick); syncIsland()
         } catch (_: Exception) {}
-        if (name.isEmpty()) name = uri.lastPathSegment?.substringAfterLast("/") ?: "Song_${System.currentTimeMillis()}"
-        return name.substringBeforeLast(".").replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "Song_8D" }
     }
 
-    private fun convertUris(uris: List<Uri>) {
+    private fun togglePlay() { mp?.let { if (it.isPlaying) pausePlayback() else startPlayback() } }
+
+    private fun syncIsland() {
+        val title = if (curIdx in playlist.indices) playlist[curIdx].nameWithoutExtension else "360° 8D"
+        mp?.let {
+            AudioService.onToggleAction = { runOnUiThread { togglePlay() } }
+            AudioService.onNextAction = { runOnUiThread { playNextSong() } }
+            AudioService.onPrevAction = { runOnUiThread { playPrevSong() } }
+            AudioService.onStopAction = { runOnUiThread { pausePlayback() } }
+            AudioService.onSeekAction = { pos -> runOnUiThread { mp?.seekTo(pos.toInt()); sb.progress = pos.toInt(); tvCur.text = fmt(pos.toInt()); syncIsland() } }
+            AudioService.startOrUpdate(this, title, it.isPlaying, it.duration.toLong(), it.currentPosition.toLong())
+        }
+    }
+
+    private fun stopAndClearPlayer() {
+        hnd.removeCallbacks(tick); IslandHelper.clearIsland(this)
+        try { mp?.stop() } catch (_: Exception) {}
+        try { mp?.release() } catch (_: Exception) {}
+        mp = null
+        sb.progress = 0; sb.isEnabled = false; tvCur.text = "00:00"; tvTot.text = "00:00"; tvSong.text = "Select a song from playlist"
+        bPlay.act = false; bPlay.invalidate(); wheelView.playingIndex = -1; wheelView.isPlayingCurrent = false; wheelView.invalidate()
+    }
+
+    private fun convertOnlineStream(songTitle: String, streamUrl: String) {
         cancel = false
-        isConverting = true
-        btnConvertCard.invalidate(); btnStopCard.invalidate()
-        progBox.visibility = View.VISIBLE; progBar.progress = 0; tvPct.text = "0%"
-
+        bConv.isEnabled = false; bConv.alpha = 0.42f; bStop.isEnabled = true; bStop.alpha = 1f
+        progBox.visibility = View.VISIBLE; progBar.progress = 0
         Thread {
-            val folder = get8DFolder()
-            var addedCount = 0
-            for ((idx, uri) in uris.withIndex()) {
-                if (cancel) break
-                val baseName = getCleanSongName(uri)
-                var outFile = File(folder, "$baseName (8D).m4a")
-                var copyNum = 2
-                while (outFile.exists()) { outFile = File(folder, "$baseName (8D $copyNum).m4a"); copyNum++ }
-
-                reset8DEngine()
-                runOnUiThread {
-                    tvSt.text = "• Converting (${idx + 1}/${uris.size}): $baseName"
-                    progBar.progress = 0; tvPct.text = "0%"
-                }
-
-                val ok = AudioCompressor.convertUriDirectToM4a(
-                    ctx = this,
-                    uri = uri,
-                    outM4aFile = outFile,
-                    isCancelled = { cancel },
-                    onProgress = { pct ->
-                        runOnUiThread {
-                            progBar.progress = pct
-                            tvPct.text = "$pct%"
-                        }
-                    },
-                    onChunkReady = { chunk, len -> processChunkInRam(chunk, len) }
-                )
-
-                if (ok && !cancel && outFile.exists() && outFile.length() > 1024) {
-                    addedCount++
-                    runOnUiThread { refreshPlaylist() }
-                } else {
-                    outFile.delete()
-                }
-            }
-
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             runOnUiThread {
-                isConverting = false
-                btnConvertCard.invalidate(); btnStopCard.invalidate()
-                progBox.visibility = View.GONE
-                val wasPlaying = try { mp?.isPlaying == true } catch (_: Exception) { false }
-                val hadNoSong = (mp == null)
-                refreshPlaylist()
-                when {
-                    cancel -> tvSt.text = "• Stopped"
-                    addedCount > 0 -> {
-                        Toast.makeText(this@MainActivity, "$addedCount 8D song(s) added!", Toast.LENGTH_SHORT).show()
-                        if (!wasPlaying && hadNoSong) playAtIndex(playlist.size - addedCount)
-                    }
-                    else -> Toast.makeText(this@MainActivity, AudioCompressor.lastError.ifEmpty { "Conversion failed" }, Toast.LENGTH_LONG).show()
-                }
+                tvSt.text = "● Downloading & Converting"
+                tvProgPct.text = "Online 8D: $songTitle (0%)"
             }
-        }.start()
-    }
-
-    private fun convertOnlineUrl(songTitle: String, streamUrl: String) {
-        if (isConverting) {
-            Toast.makeText(this, "Wait for current conversion to finish", Toast.LENGTH_SHORT).show()
-            return
-        }
-        switchTab(0)
-        cancel = false
-        isConverting = true
-        btnConvertCard.invalidate(); btnStopCard.invalidate()
-        progBox.visibility = View.VISIBLE; progBar.progress = 0; tvPct.text = "0%"
-
-        Thread {
-            val folder = get8DFolder()
-            val baseName = songTitle.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "Online_Song" }
-            var outFile = File(folder, "$baseName (8D).m4a")
-            var copyNum = 2
-            while (outFile.exists()) { outFile = File(folder, "$baseName (8D $copyNum).m4a"); copyNum++ }
-
             reset8DEngine()
-            runOnUiThread {
-                tvSt.text = "• Converting Online: $baseName"
-                progBar.progress = 0; tvPct.text = "0%"
-            }
+            val safeName = songTitle.replace(Regex("[^a-zA-Z0-9 _-]"), "").trim().ifEmpty { "Online_8D" }
+            val tempOut = File(cacheDir, "temp_online_${System.currentTimeMillis()}.m4a")
 
             val ok = AudioCompressor.convertUrlDirectToM4a(
-                streamUrl = streamUrl,
-                outM4aFile = outFile,
-                isCancelled = { cancel },
-                onProgress = { pct ->
-                    runOnUiThread {
-                        progBar.progress = pct
-                        tvPct.text = "$pct%"
-                    }
-                },
-                onChunkReady = { chunk, len -> processChunkInRam(chunk, len) }
+                streamUrl, tempOut, { cancel },
+                { pct -> runOnUiThread { progBar.progress = pct; tvProgPct.text = "Online 8D: $songTitle ($pct%)" } },
+                { chunk, len -> processChunkInRam(chunk, len) }
             )
 
-            val added = (ok && !cancel && outFile.exists() && outFile.length() > 1024)
-            if (!added) outFile.delete()
+            var added = false
+            if (ok && !cancel && tempOut.exists() && tempOut.length() > 1024) {
+                var dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}.m4a")
+                var c = 1
+                while (dest.exists()) { dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}_$c.m4a"); c++ }
+                tempOut.copyTo(dest, overwrite = true)
+                added = true
+            }
+            tempOut.delete()
 
             runOnUiThread {
-                isConverting = false
-                btnConvertCard.invalidate(); btnStopCard.invalidate()
+                bConv.isEnabled = true; bConv.alpha = 1f; bStop.isEnabled = false; bStop.alpha = 0.42f
                 progBox.visibility = View.GONE
                 val wasPlaying = try { mp?.isPlaying == true } catch (_: Exception) { false }
                 val hadNoSong = (mp == null)
                 refreshPlaylist()
                 if (added) {
-                    Toast.makeText(this@MainActivity, "Online 8D song added!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Online 8D song added!", Toast.LENGTH_SHORT).show()
                     if (!wasPlaying && hadNoSong) playAtIndex(playlist.size - 1)
-                } else if (cancel) {
-                    tvSt.text = "• Stopped"
-                } else {
-                    Toast.makeText(this@MainActivity, AudioCompressor.lastError.ifEmpty { "Online conversion failed" }, Toast.LENGTH_LONG).show()
-                }
+                } else if (cancel) tvSt.text = "● Stopped"
+                else Toast.makeText(this, "Online conversion failed", Toast.LENGTH_SHORT).show()
             }
         }.start()
     }
 
-    private fun startBgService(songName: String) {
-        val i = Intent(this, AudioService::class.java).putExtra("song", songName)
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+    private fun convertBatch(uris: List<Uri>) {
+        cancel = false
+        bConv.isEnabled = false; bConv.alpha = 0.42f; bStop.isEnabled = true; bStop.alpha = 1f
+        progBox.visibility = View.VISIBLE; progBar.progress = 0
+        Thread {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            var added = 0
+            for (i in uris.indices) {
+                if (cancel) break
+                val u = uris[i]
+                val name = IslandHelper.getSongName(this, u)
+                runOnUiThread {
+                    tvSt.text = "● Processing (${i + 1}/${uris.size})"
+                    tvProgPct.text = "Song ${i + 1}/${uris.size}: $name (0%)"
+                    progBar.progress = 0
+                }
+
+                reset8DEngine()
+                val safeName = name.replace(Regex("[^a-zA-Z0-9 _-]"), "").trim().ifEmpty { "Spatial_8D" }
+                val tempOut = File(cacheDir, "temp_conv_${System.currentTimeMillis()}.m4a")
+
+                val ok = AudioCompressor.convertUriDirectToM4a(
+                    this, u, tempOut, { cancel },
+                    { pct -> runOnUiThread { progBar.progress = pct; tvProgPct.text = "Song ${i + 1}/${uris.size}: $name ($pct%)" } },
+                    { chunk, len -> processChunkInRam(chunk, len) }
+                )
+
+                if (ok && !cancel && tempOut.exists() && tempOut.length() > 1024) {
+                    var dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}.m4a")
+                    var c = 1
+                    while (dest.exists()) { dest = File(PlaylistManager.getPlaylistDir(this), "${safeName}_$c.m4a"); c++ }
+                    tempOut.copyTo(dest, overwrite = true)
+                    added++
+                    runOnUiThread {
+                        val wasPlaying = try { mp?.isPlaying == true } catch (_: Exception) { false }
+                        val hadNoSong = (mp == null)
+                        refreshPlaylist()
+                        if (!wasPlaying && hadNoSong && added == 1) playAtIndex(playlist.size - 1)
+                    }
+                }
+                tempOut.delete()
+            }
+            runOnUiThread {
+                bConv.isEnabled = true; bConv.alpha = 1f; bStop.isEnabled = false; bStop.alpha = 0.42f
+                progBox.visibility = View.GONE
+                refreshPlaylist()
+                if (added > 0) Toast.makeText(this, "$added song(s) added to playlist!", Toast.LENGTH_SHORT).show()
+                else if (cancel) tvSt.text = "● Conversion stopped"
+            }
+        }.start()
     }
 
-    override fun onDestroy() {
-        uiHandler.removeCallbacks(progressUpdater)
-        try { mp?.stop(); mp?.release() } catch (_: Exception) {}
-        super.onDestroy()
+    private fun fmt(ms: Int): String = String.format("%02d:%02d", (ms / 1000) / 60, (ms / 1000) % 60)
+    override fun onDestroy() { super.onDestroy(); stopAndClearPlayer(); cacheDir.listFiles()?.forEach { it.delete() } }
+
+    // Smooth Pill/Capsule Button (No Old Rainbow Swipe)
+    class SideGlowBtn(c: Context, val lbl: String, fHex: String, sHex: String) : View(c) {
+        val fc = Color.parseColor(fHex); val sc = Color.parseColor(sHex); val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 39f; textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        init { isClickable = true }
+        override fun onDraw(cv: Canvas) {
+            val r = RectF(3f, 3f, width - 3f, height - 3f)
+            val rad = 54f
+            p.style = Paint.Style.FILL; p.color = fc; cv.drawRoundRect(r, rad, rad, p)
+            p.color = Color.argb(38, 255, 255, 255); cv.drawRoundRect(RectF(6f, 6f, width - 6f, height * 0.48f), rad - 4f, rad - 4f, p)
+            p.color = Color.argb(50, 255, 255, 255); p.strokeWidth = 3.5f
+            for (x in 28 until (width - 28) step 12) { val h = (14f + 26f * sin(x * 0.1)).toFloat(); cv.drawLine(x.toFloat(), height / 2f - h, x.toFloat(), height / 2f + h, p) }
+            p.style = Paint.Style.STROKE; p.strokeWidth = 3.5f; p.color = sc; cv.drawRoundRect(r, rad, rad, p)
+            cv.drawText(lbl, width / 2f, height / 2f + 13f, tp)
+        }
+    }
+
+    class MiniBtn(c: Context, val tp: Int, fHex: String, sHex: String, w: Int, h: Int) : View(c) {
+        val fc = Color.parseColor(fHex); val sc = Color.parseColor(sHex); val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        var act = false
+        init { layoutParams = LinearLayout.LayoutParams(w, h).apply { rightMargin = if (tp == 7) 0 else 12 }; isClickable = true }
+        override fun onDraw(cv: Canvas) {
+            val r = RectF(3f, 3f, width - 3f, height - 3f); val rd = height / 2f
+            p.style = Paint.Style.FILL; p.color = fc; cv.drawRoundRect(r, rd, rd, p)
+            p.style = Paint.Style.STROKE; p.strokeWidth = 3f; p.color = sc; cv.drawRoundRect(r, rd, rd, p)
+            val cx = width / 2f; val cy = height / 2f; p.color = Color.WHITE; p.strokeWidth = 4f
+            when (tp) {
+                1 -> {
+                    p.color = if (act) Color.parseColor("#38BDF8") else Color.parseColor("#94A3B8")
+                    cv.drawArc(RectF(cx - 15f, cy - 10f, cx + 15f, cy + 10f), 190f, 150f, false, p)
+                    cv.drawArc(RectF(cx - 15f, cy - 10f, cx + 15f, cy + 10f), 10f, 150f, false, p)
+                    p.style = Paint.Style.FILL
+                    cv.drawPath(Path().apply { moveTo(cx + 11f, cy - 14f); lineTo(cx + 19f, cy - 7f); lineTo(cx + 9f, cy - 5f); close() }, p)
+                    cv.drawPath(Path().apply { moveTo(cx - 11f, cy + 14f); lineTo(cx - 19f, cy + 7f); lineTo(cx - 9f, cy + 5f); close() }, p)
+                    if (act) { p.textSize = 17f; cv.drawText("1", cx - 5f, cy + 6f, p) }
+                }
+                2 -> { p.style = Paint.Style.FILL; if (act) { cv.drawRect(cx - 12f, cy - 14f, cx - 4f, cy + 14f, p); cv.drawRect(cx + 4f, cy - 14f, cx + 12f, cy + 14f, p) } else cv.drawPath(Path().apply { moveTo(cx - 9f, cy - 15f); lineTo(cx + 15f, cy); lineTo(cx - 9f, cy + 15f); close() }, p) }
+                5 -> { p.style = Paint.Style.FILL; cv.drawRect(cx - 14f, cy - 11f, cx - 9f, cy + 11f, p); cv.drawPath(Path().apply { moveTo(cx + 12f, cy - 11f); lineTo(cx - 5f, cy); lineTo(cx + 12f, cy + 11f); close() }, p) }
+                6 -> { p.style = Paint.Style.FILL; cv.drawRect(cx + 9f, cy - 11f, cx + 14f, cy + 11f, p); cv.drawPath(Path().apply { moveTo(cx - 12f, cy - 11f); lineTo(cx + 5f, cy); lineTo(cx - 12f, cy + 11f); close() }, p) }
+                7 -> { cv.drawLine(cx - 14f, cy - 9f, cx + 14f, cy - 9f, p); cv.drawLine(cx - 14f, cy, cx + 14f, cy, p); cv.drawLine(cx - 14f, cy + 9f, cx + 6f, cy + 9f, p) }
+            }
+        }
+    }
+
+    // Bottom Navigation Pill Button (Home Icon & Earth/Online Icon)
+    class NavTabBtn(c: Context, val isHome: Boolean) : View(c) {
+        var isSelectedTab = false
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 32f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        init { isClickable = true }
+        override fun onDraw(cv: Canvas) {
+            val r = RectF(2f, 2f, width - 2f, height - 2f); val rad = height / 2f
+            p.style = Paint.Style.FILL
+            p.color = if (isSelectedTab) Color.parseColor("#1E293B") else Color.TRANSPARENT
+            cv.drawRoundRect(r, rad, rad, p)
+            if (isSelectedTab) {
+                p.style = Paint.Style.STROKE; p.strokeWidth = 2.5f; p.color = Color.parseColor("#38BDF8")
+                cv.drawRoundRect(r, rad, rad, p)
+            }
+
+            val cx = width / 2f - 48f; val cy = height / 2f
+            val tint = if (isSelectedTab) Color.parseColor("#38BDF8") else Color.parseColor("#64748B")
+            p.color = tint; p.strokeWidth = 3.5f
+
+            if (isHome) {
+                // Home Icon
+                p.style = Paint.Style.STROKE
+                val roof = Path().apply { moveTo(cx - 18f, cy); lineTo(cx, cy - 16f); lineTo(cx + 18f, cy) }
+                cv.drawPath(roof, p)
+                cv.drawRect(RectF(cx - 12f, cy, cx + 12f, cy + 15f), p)
+                tp.color = if (isSelectedTab) Color.WHITE else Color.parseColor("#64748B")
+                cv.drawText("Home", cx + 32f, cy + 11f, tp)
+            } else {
+                // Earth / Globe Icon
+                p.style = Paint.Style.STROKE
+                cv.drawCircle(cx, cy, 16f, p)
+                cv.drawOval(RectF(cx - 8f, cy - 16f, cx + 8f, cy + 16f), p)
+                cv.drawLine(cx - 16f, cy, cx + 16f, cy, p)
+                tp.color = if (isSelectedTab) Color.WHITE else Color.parseColor("#64748B")
+                cv.drawText("Online", cx + 30f, cy + 11f, tp)
+            }
+        }
     }
 }
