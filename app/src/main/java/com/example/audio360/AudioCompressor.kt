@@ -11,6 +11,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 object AudioCompressor {
+    @Volatile
+    var lastError: String = ""
+
     fun convertUriDirectToM4a(
         ctx: Context,
         uri: Uri,
@@ -19,11 +22,13 @@ object AudioCompressor {
         onProgress: (Int) -> Unit,
         onChunkReady: (ByteArray, Int) -> Boolean
     ): Boolean {
+        lastError = ""
         val ex = MediaExtractor()
         return try {
             ex.setDataSource(ctx, uri, null)
             runExtractionPipeline(ex, outM4aFile, isCancelled, onProgress, onChunkReady)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            lastError = "Local decode: ${e.message}"
             try { ex.release() } catch (_: Exception) {}
             false
         }
@@ -36,6 +41,7 @@ object AudioCompressor {
         onProgress: (Int) -> Unit,
         onChunkReady: (ByteArray, Int) -> Boolean
     ): Boolean {
+        lastError = ""
         val tempDownload = File(outM4aFile.parentFile, "dl_${System.currentTimeMillis()}.m4a")
         return try {
             val baseUrl = streamUrl
@@ -43,93 +49,68 @@ object AudioCompressor {
                 .replace(Regex("&rn=[0-9]+"), "")
                 .replace(Regex("&rbuf=[0-9]+"), "")
 
-            val ua = "com.google.android.apps.youtube.vr.oculus/1.65.09 (Linux; U; Android 14; Quest 3 Build/UP1A.231005.007.A1) gzip"
+            val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
 
-            // YouTube-style 512KB chunked range streaming (bypasses single-stream throttling & timeouts)
-            val chunkSize = 524288L // 512 KB per request
-            var startByte = 0L
-            var totalBytes = -1L
-            var lastReported = -1
-            var rnCounter = 1
-
-            FileOutputStream(tempDownload).use { output ->
-                while (!isCancelled()) {
-                    val endByte = startByte + chunkSize - 1L
-                    val sep = if (baseUrl.contains("?")) "&" else "?"
-                    val chunkUrl = if (baseUrl.contains("googlevideo.")) {
-                        "$baseUrl${sep}range=$startByte-$endByte&rn=$rnCounter&rbuf=0"
-                    } else {
-                        baseUrl
-                    }
-                    rnCounter++
-
-                    val conn = (URL(chunkUrl).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 10000
-                        readTimeout = 12000
-                        instanceFollowRedirects = true
-                        setRequestProperty("User-Agent", ua)
-                        setRequestProperty("Accept", "*/*")
-                        if (!baseUrl.contains("googlevideo.")) {
-                            setRequestProperty("Range", "bytes=$startByte-$endByte")
-                        }
-                    }
-
-                    val code = conn.responseCode
-                    if (code !in 200..299) {
-                        conn.disconnect()
-                        break
-                    }
-
-                    if (totalBytes < 0) {
-                        val clenMatch = Regex("[?&]clen=([0-9]+)").find(baseUrl)
-                        if (clenMatch != null) {
-                            totalBytes = clenMatch.groupValues[1].toLongOrNull() ?: -1L
-                        } else {
-                            val cr = conn.getHeaderField("Content-Range") ?: ""
-                            if (cr.contains("/")) {
-                                totalBytes = cr.substringAfter("/").trim().toLongOrNull() ?: -1L
-                            }
-                        }
-                    }
-
-                    var chunkRead = 0L
-                    conn.inputStream.use { input ->
-                        val buf = ByteArray(32768)
-                        while (!isCancelled()) {
-                            val r = input.read(buf)
-                            if (r <= 0) break
-                            output.write(buf, 0, r)
-                            chunkRead += r
-                        }
-                    }
-                    conn.disconnect()
-
-                    if (chunkRead <= 0L) break
-                    startByte += chunkRead
-
-                    val dlPct = if (totalBytes > 0) {
-                        ((startByte * 35L) / totalBytes).toInt().coerceIn(1, 35)
-                    } else {
-                        (1 + (startByte / 120_000L).toInt()).coerceIn(1, 35)
-                    }
-                    if (dlPct != lastReported) {
-                        lastReported = dlPct
-                        onProgress(dlPct)
-                    }
-
-                    if (totalBytes > 0 && startByte >= totalBytes) break
-                    if (!baseUrl.contains("googlevideo.") && chunkRead < chunkSize) break
-                }
+            val conn = (URL(baseUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 12000
+                readTimeout = 20000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", ua)
+                setRequestProperty("Accept", "*/*")
+                setRequestProperty("Range", "bytes=0-")
             }
 
-            if (isCancelled() || !tempDownload.exists() || tempDownload.length() < 8192) return false
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                lastError = "Stream HTTP $code"
+                conn.disconnect()
+                return false
+            }
+
+            val totalBytes = conn.contentLength.toLong()
+            var downloaded = 0L
+            var lastReported = -1
+
+            conn.inputStream.use { input ->
+                FileOutputStream(tempDownload).use { output ->
+                    val buf = ByteArray(65536)
+                    while (!isCancelled()) {
+                        val r = input.read(buf)
+                        if (r <= 0) break
+                        output.write(buf, 0, r)
+                        downloaded += r
+                        val dlPct = if (totalBytes > 0) {
+                            ((downloaded * 35L) / totalBytes).toInt().coerceIn(1, 35)
+                        } else {
+                            (1 + (downloaded / 120_000L).toInt()).coerceIn(1, 35)
+                        }
+                        if (dlPct != lastReported) {
+                            lastReported = dlPct
+                            onProgress(dlPct)
+                        }
+                    }
+                }
+            }
+            conn.disconnect()
+
+            if (isCancelled()) {
+                lastError = "Cancelled"
+                return false
+            }
+            if (!tempDownload.exists() || tempDownload.length() < 8192) {
+                lastError = "Empty download (${tempDownload.length()}B)"
+                return false
+            }
 
             val ex = MediaExtractor()
             ex.setDataSource(tempDownload.absolutePath)
-            runExtractionPipeline(ex, outM4aFile, isCancelled, { p ->
+            val ok = runExtractionPipeline(ex, outM4aFile, isCancelled, { p ->
                 onProgress(35 + (p * 65) / 100)
             }, onChunkReady)
-        } catch (_: Exception) {
+            if (!ok && lastError.isEmpty()) lastError = "Codec/Muxer failed"
+            ok
+        } catch (e: Exception) {
+            lastError = "${e.javaClass.simpleName}: ${e.message}"
             false
         } finally {
             tempDownload.delete()
@@ -154,7 +135,10 @@ object AudioCompressor {
                 val f = ex.getTrackFormat(i)
                 if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) { idx = i; inFmt = f; break }
             }
-            if (idx < 0 || inFmt == null) return false
+            if (idx < 0 || inFmt == null) {
+                lastError = "No audio track in stream"
+                return false
+            }
             ex.selectTrack(idx)
 
             val totalDurationUs = if (inFmt.containsKey(MediaFormat.KEY_DURATION)) inFmt.getLong(MediaFormat.KEY_DURATION) else 0L
@@ -305,7 +289,8 @@ object AudioCompressor {
                 drainEncoder(false)
             }
             false
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            lastError = "Pipeline: ${e.message}"
             false
         } finally {
             try { dec?.stop(); dec?.release() } catch (_: Exception) {}
