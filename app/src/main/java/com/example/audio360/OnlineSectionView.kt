@@ -538,27 +538,41 @@ class OnlineSectionView(
         return Pair("YouTube_8D_Song", "YouTube Music")
     }
 
+       private fun isValidM4aHeader(testUrl: String): Boolean {
+        return try {
+            val conn = (URL(testUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                setRequestProperty("Range", "bytes=0-15")
+            }
+            val code = conn.responseCode
+            val cType = conn.contentType ?: ""
+            if (code !in 200..299 || cType.contains("text/html", ignoreCase = true)) {
+                conn.disconnect()
+                return false
+            }
+            val head = ByteArray(12)
+            val r = conn.inputStream.use { it.read(head) }
+            conn.disconnect()
+            // Check MP4/M4A 'ftyp' box signature at bytes 4..7
+            r >= 8 && head[4] == 'f'.code.toByte() && head[5] == 't'.code.toByte() && head[6] == 'y'.code.toByte() && head[7] == 'p'.code.toByte()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun getDecryptedProxyAudio(videoId: String, knownTitle: String = "", knownAuthor: String = ""): Pair<OnlineTrack?, String> {
         val meta = if (knownTitle.isEmpty()) fetchVideoMeta(videoId) else Pair(knownTitle, knownAuthor)
         val realTitle = meta.first
         val realAuthor = meta.second
 
         for (base in invidiousProxies) {
-            try {
-                val testUrl = "$base/latest_version?id=$videoId&itag=140&local=true"
-                val conn = (URL(testUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "HEAD"
-                    connectTimeout = 5000
-                    readTimeout = 5000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                }
-                val code = conn.responseCode
-                conn.disconnect()
-                if (code in 200..299) {
-                    return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId), testUrl)
-                }
-            } catch (_: Exception) {}
+            val testUrl = "$base/latest_version?id=$videoId&itag=140&local=true"
+            if (isValidM4aHeader(testUrl)) {
+                return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId), testUrl)
+            }
         }
 
         for (base in pipedProxies) {
@@ -576,7 +590,7 @@ class OnlineSectionView(
                         val s = streams.getJSONObject(i)
                         val mime = s.optString("mimeType", "")
                         val u = s.optString("url", "")
-                        if (u.isNotEmpty() && (mime.contains("mp4") || mime.contains("m4a"))) {
+                        if (u.isNotEmpty() && (mime.contains("mp4") || mime.contains("m4a")) && isValidM4aHeader(u)) {
                             return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId), u)
                         }
                     }
@@ -606,7 +620,7 @@ class OnlineSectionView(
                     val resJson = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
                     val status = resJson.optString("status", "")
                     val streamUrl = resJson.optString("url", "")
-                    if ((status == "tunnel" || status == "redirect" || status == "stream") && streamUrl.isNotEmpty()) {
+                    if ((status == "tunnel" || status == "redirect" || status == "stream") && streamUrl.isNotEmpty() && isValidM4aHeader(streamUrl)) {
                         return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId), streamUrl)
                     }
                 }
@@ -615,6 +629,7 @@ class OnlineSectionView(
 
         return Pair(null, "Proxy servers busy. Try again in a moment.")
     }
+
 
     private fun fetchSongPreviewFromLink(rawUrl: String) {
         if (!isOnline()) { checkNetworkAndRefresh(); return }
