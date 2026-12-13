@@ -37,7 +37,8 @@ class OnlineSectionView(
         val title: String,
         val author: String,
         val durationText: String,
-        val videoId: String
+        val videoId: String,
+        val directStreamUrl: String = ""
     )
 
     private val offlineLayout: LinearLayout
@@ -83,7 +84,7 @@ class OnlineSectionView(
                             instanceFollowRedirects = true
                             setRequestProperty(
                                 "User-Agent",
-                                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:134.0) Gecko/20100101 Firefox/134.0"
+                                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
                             )
                             setRequestProperty("Accept-Language", "en-US,en;q=0.9")
                             for ((k, vals) in request.headers()) {
@@ -112,14 +113,13 @@ class OnlineSectionView(
             }
         }
 
-        // Fetch fresh YouTube VisitorData token to prevent "page needs to be reloaded"
         fun getFreshVisitorData(): String {
             if (cachedVisitorData.isNotEmpty()) return cachedVisitorData
             try {
                 val conn = (URL("https://www.youtube." + "com/sw.js_data").openConnection() as HttpURLConnection).apply {
                     connectTimeout = 6000
                     readTimeout = 6000
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
                 }
                 if (conn.responseCode == 200) {
                     val raw = conn.inputStream.bufferedReader().use { it.readText() }
@@ -543,17 +543,18 @@ class OnlineSectionView(
         return Pair("YouTube_8D_Song", "YouTube Music")
     }
 
-    // Direct InnerTube Player with Fresh X-Goog-Visitor-Id Token (Fixes "page needs to be reloaded")
-    private fun extractYouTubeAudioWithVisitorToken(videoId: String, knownTitle: String = "", knownAuthor: String = ""): Pair<OnlineTrack?, String> {
+    // Updated Late-2026 Client Versions (Fixes "YouTube is no longer supported in this application")
+    private fun extractYouTubeAudioLate2026(videoId: String, knownTitle: String = "", knownAuthor: String = ""): Pair<OnlineTrack?, String> {
         val visitorData = getFreshVisitorData()
         val meta = if (knownTitle.isEmpty()) fetchVideoMeta(videoId) else Pair(knownTitle, knownAuthor)
         val realTitle = meta.first
         val realAuthor = meta.second
 
         val clients = listOf(
-            Triple("ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; Quest 3 Build/SQ3A.220605.009.A1) gzip"),
-            Triple("IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)"),
-            Triple("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", "Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0) AppleWebKit/537.36")
+            Triple("ANDROID_VR", "1.65.09", "com.google.android.apps.youtube.vr.oculus/1.65.09 (Linux; U; Android 14; Quest 3 Build/UP1A.231005.007.A1) gzip"),
+            Triple("IOS", "20.11.6", "com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 18_3_0 like Mac OS X;)"),
+            Triple("MWEB", "2.20261201.01.00", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"),
+            Triple("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", "Mozilla/5.0 (SMART-TV; Linux; Tizen 8.0) AppleWebKit/537.36")
         )
 
         var lastReason = "Stream unavailable"
@@ -619,7 +620,7 @@ class OnlineSectionView(
                     }
                     val chosen = bestMp4.ifEmpty { bestAny }
                     if (chosen.isNotEmpty()) {
-                        return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId), chosen)
+                        return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId, chosen), chosen)
                     }
                 } else {
                     lastReason = "HTTP ${conn.responseCode}"
@@ -642,7 +643,7 @@ class OnlineSectionView(
         tvLinkStatus.text = "Unlocking YouTube audio..."
         linkPreviewCard.visibility = View.GONE
         Thread {
-            val resolved = extractYouTubeAudioWithVisitorToken(vid)
+            val resolved = extractYouTubeAudioLate2026(vid)
             val track = resolved.first
             post {
                 if (track != null) {
@@ -706,7 +707,7 @@ class OnlineSectionView(
         if (!isOnline()) { checkNetworkAndRefresh(); return }
         tvSearchStatus.text = "Unlocking '${track.title}'..."
         Thread {
-            val res = extractYouTubeAudioWithVisitorToken(track.videoId, track.title, track.author)
+            val res = extractYouTubeAudioLate2026(track.videoId, track.title, track.author)
             val unlocked = res.first
             post {
                 if (unlocked != null) {
