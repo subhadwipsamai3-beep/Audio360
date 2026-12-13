@@ -37,8 +37,7 @@ class OnlineSectionView(
         val title: String,
         val author: String,
         val durationText: String,
-        val videoId: String,
-        val directStreamUrl: String = ""
+        val videoId: String
     )
 
     private val offlineLayout: LinearLayout
@@ -64,12 +63,28 @@ class OnlineSectionView(
     private var activeMode = 0
     private var downX = 0f
 
+    private val invidiousProxies = listOf(
+        "https://inv.nadeko." + "net",
+        "https://invidious.nerdvpn." + "de",
+        "https://yewtu." + "be",
+        "https://invidious.privacyredirect." + "com"
+    )
+
+    private val pipedProxies = listOf(
+        "https://pipedapi." + "kavin.rocks",
+        "https://pipedapi." + "adminforge.de",
+        "https://pipedapi." + "smnz.de"
+    )
+
+    private val cobaltProxies = listOf(
+        "https://cobalt-api.meowing." + "de",
+        "https://cobalt-backend.canine." + "tools",
+        "https://cbl.bloat." + "cat"
+    )
+
     companion object {
         @Volatile
         private var newPipeInitialized = false
-
-        @Volatile
-        private var cachedVisitorData: String = ""
 
         fun ensureNewPipeInit() {
             if (newPipeInitialized) return
@@ -111,26 +126,6 @@ class OnlineSectionView(
                 NewPipe.init(downloader, Localization("en", "IN"), ContentCountry("IN"))
                 newPipeInitialized = true
             }
-        }
-
-        fun getFreshVisitorData(): String {
-            if (cachedVisitorData.isNotEmpty()) return cachedVisitorData
-            try {
-                val conn = (URL("https://www.youtube." + "com/sw.js_data").openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6000
-                    readTimeout = 6000
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
-                }
-                if (conn.responseCode == 200) {
-                    val raw = conn.inputStream.bufferedReader().use { it.readText() }
-                    val m = Regex("\"(Cg[a-zA-Z0-9_%-]{15,})\"").find(raw)
-                    if (m != null) {
-                        cachedVisitorData = m.groupValues[1]
-                        return cachedVisitorData
-                    }
-                }
-            } catch (_: Exception) {}
-            return ""
         }
     }
 
@@ -543,93 +538,82 @@ class OnlineSectionView(
         return Pair("YouTube_8D_Song", "YouTube Music")
     }
 
-    // Updated Late-2026 Client Versions (Fixes "YouTube is no longer supported in this application")
-    private fun extractYouTubeAudioLate2026(videoId: String, knownTitle: String = "", knownAuthor: String = ""): Pair<OnlineTrack?, String> {
-        val visitorData = getFreshVisitorData()
+    private fun getDecryptedProxyAudio(videoId: String, knownTitle: String = "", knownAuthor: String = ""): Pair<OnlineTrack?, String> {
         val meta = if (knownTitle.isEmpty()) fetchVideoMeta(videoId) else Pair(knownTitle, knownAuthor)
         val realTitle = meta.first
         val realAuthor = meta.second
 
-        val clients = listOf(
-            Triple("ANDROID_VR", "1.65.09", "com.google.android.apps.youtube.vr.oculus/1.65.09 (Linux; U; Android 14; Quest 3 Build/UP1A.231005.007.A1) gzip"),
-            Triple("IOS", "20.11.6", "com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 18_3_0 like Mac OS X;)"),
-            Triple("MWEB", "2.20261201.01.00", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"),
-            Triple("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", "Mozilla/5.0 (SMART-TV; Linux; Tizen 8.0) AppleWebKit/537.36")
-        )
-
-        var lastReason = "Stream unavailable"
-
-        for ((cName, cVer, ua) in clients) {
+        for (base in invidiousProxies) {
             try {
-                val apiUrl = "https://www.youtube." + "com/youtubei/v1/player?prettyPrint=false"
-                val clientObj = JSONObject().apply {
-                    put("clientName", cName)
-                    put("clientVersion", cVer)
-                    put("hl", "en")
-                    put("gl", "IN")
-                    if (visitorData.isNotEmpty()) put("visitorData", visitorData)
+                val testUrl = "$base/latest_version?id=$videoId&itag=140&local=true"
+                val conn = (URL(testUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "HEAD"
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
                 }
-                val contextObj = JSONObject().apply {
-                    put("client", clientObj)
-                    if (cName.contains("EMBEDDED")) {
-                        put("thirdParty", JSONObject().apply {
-                            put("embedUrl", "https://www.youtube." + "com/")
-                        })
-                    }
+                val code = conn.responseCode
+                conn.disconnect()
+                if (code in 200..299) {
+                    return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId), testUrl)
                 }
-                val payload = JSONObject().apply {
-                    put("videoId", videoId)
-                    put("context", contextObj)
-                }
-                val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("User-Agent", ua)
-                    if (visitorData.isNotEmpty()) {
-                        setRequestProperty("X-Goog-Visitor-Id", visitorData)
-                    }
-                }
-                OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+            } catch (_: Exception) {}
+        }
 
+        for (base in pipedProxies) {
+            try {
+                val api = "$base/streams/$videoId"
+                val conn = (URL(api).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5500
+                    readTimeout = 5500
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                }
                 if (conn.responseCode == 200) {
                     val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                    val playStatus = json.optJSONObject("playabilityStatus")
-                    val statusStr = playStatus?.optString("status", "") ?: ""
-                    if (statusStr != "OK") {
-                        lastReason = playStatus?.optString("reason", statusStr) ?: statusStr
-                    }
-
-                    val sd = json.optJSONObject("streamingData")
-                    val adaptive = sd?.optJSONArray("adaptiveFormats") ?: JSONArray()
-                    var bestMp4 = ""
-                    var bestAny = ""
-                    for (i in 0 until adaptive.length()) {
-                        val f = adaptive.getJSONObject(i)
-                        val mime = f.optString("mimeType", "")
-                        val u = f.optString("url", "")
-                        if (u.isEmpty()) continue
-                        if (mime.startsWith("audio/mp4")) {
-                            bestMp4 = u
-                            break
-                        } else if (mime.startsWith("audio/") && bestAny.isEmpty()) {
-                            bestAny = u
+                    val streams = json.optJSONArray("audioStreams") ?: JSONArray()
+                    for (i in 0 until streams.length()) {
+                        val s = streams.getJSONObject(i)
+                        val mime = s.optString("mimeType", "")
+                        val u = s.optString("url", "")
+                        if (u.isNotEmpty() && (mime.contains("mp4") || mime.contains("m4a"))) {
+                            return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId), u)
                         }
                     }
-                    val chosen = bestMp4.ifEmpty { bestAny }
-                    if (chosen.isNotEmpty()) {
-                        return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId, chosen), chosen)
-                    }
-                } else {
-                    lastReason = "HTTP ${conn.responseCode}"
                 }
-            } catch (e: Exception) {
-                lastReason = e.message ?: "Network error"
-            }
+            } catch (_: Exception) {}
         }
-        return Pair(null, lastReason)
+
+        val fullYtUrl = "https://www.youtube." + "com/watch?v=$videoId"
+        for (endpoint in cobaltProxies) {
+            try {
+                val payload = JSONObject().apply {
+                    put("url", fullYtUrl)
+                    put("downloadMode", "audio")
+                    put("audioFormat", "m4a")
+                }
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 5500
+                    readTimeout = 6500
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                }
+                OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+                if (conn.responseCode == 200) {
+                    val resJson = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    val status = resJson.optString("status", "")
+                    val streamUrl = resJson.optString("url", "")
+                    if ((status == "tunnel" || status == "redirect" || status == "stream") && streamUrl.isNotEmpty()) {
+                        return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId), streamUrl)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        return Pair(null, "Proxy servers busy. Try again in a moment.")
     }
 
     private fun fetchSongPreviewFromLink(rawUrl: String) {
@@ -643,7 +627,7 @@ class OnlineSectionView(
         tvLinkStatus.text = "Unlocking YouTube audio..."
         linkPreviewCard.visibility = View.GONE
         Thread {
-            val resolved = extractYouTubeAudioLate2026(vid)
+            val resolved = getDecryptedProxyAudio(vid)
             val track = resolved.first
             post {
                 if (track != null) {
@@ -707,7 +691,7 @@ class OnlineSectionView(
         if (!isOnline()) { checkNetworkAndRefresh(); return }
         tvSearchStatus.text = "Unlocking '${track.title}'..."
         Thread {
-            val res = extractYouTubeAudioLate2026(track.videoId, track.title, track.author)
+            val res = getDecryptedProxyAudio(track.videoId, track.title, track.author)
             val unlocked = res.first
             post {
                 if (unlocked != null) {
