@@ -312,6 +312,7 @@ class MainActivity : Activity() {
         root.addView(title); root.addView(btnRow); root.addView(progBox); root.addView(tabSliderView); root.addView(contentFrame); root.addView(playerCard)
         setContentView(root)
 
+        recoverLegacySongsAndDemo()
         refreshPlaylist()
         uiHandler.post(progressUpdater)
     }
@@ -336,9 +337,52 @@ class MainActivity : Activity() {
         return dir
     }
 
+    // Recover songs from legacy folders ("8D_Songs") + bundled demo song if any
+    private fun recoverLegacySongsAndDemo() {
+        val targetDir = get8DFolder()
+        val legacyDirs = listOf(File(filesDir, "8D_Songs"), File(filesDir, "8D_Output"))
+        for (oldDir in legacyDirs) {
+            if (oldDir.exists() && oldDir.isDirectory) {
+                oldDir.listFiles()?.forEach { f ->
+                    if (f.isFile && (f.name.endsWith(".m4a") || f.name.endsWith(".wav") || f.name.endsWith(".mp3"))) {
+                        val dest = File(targetDir, f.name)
+                        if (!dest.exists()) {
+                            try { f.copyTo(dest, overwrite = false) } catch (_: Exception) {}
+                        }
+                    }
+                }
+            }
+        }
+        // Check if a bundled demo raw resource exists
+        val rawId = resources.getIdentifier("demo_song", "raw", packageName)
+        if (rawId != 0 && (targetDir.listFiles()?.isEmpty() != false)) {
+            val demoOut = File(targetDir, "Demo Song (8D).m4a")
+            if (!demoOut.exists()) {
+                Thread {
+                    reset8DEngine()
+                    val demoUri = Uri.parse("android.resource://$packageName/$rawId")
+                    val ok = AudioCompressor.convertUriDirectToM4a(
+                        ctx = this,
+                        uri = demoUri,
+                        outM4aFile = demoOut,
+                        isCancelled = { false },
+                        onProgress = {},
+                        onChunkReady = { chunk, len -> processChunkInRam(chunk, len) }
+                    )
+                    if (ok && demoOut.exists()) {
+                        runOnUiThread { refreshPlaylist() }
+                    } else {
+                        demoOut.delete()
+                    }
+                }.start()
+            }
+        }
+    }
+
     private fun refreshPlaylist() {
-        val files = get8DFolder().listFiles { f -> f.isFile && (f.name.endsWith(".m4a") || f.name.endsWith(".wav")) }
-            ?.sortedBy { it.lastModified() } ?: emptyList()
+        val files = get8DFolder().listFiles { f ->
+            f.isFile && (f.name.endsWith(".m4a") || f.name.endsWith(".wav") || f.name.endsWith(".mp3"))
+        }?.sortedBy { it.lastModified() } ?: emptyList()
         playlist.clear()
         playlist.addAll(files)
         wheelView.songs = playlist.toList()
@@ -349,9 +393,7 @@ class MainActivity : Activity() {
     private fun playAtIndex(idx: Int) {
         if (idx !in playlist.indices) return
         val file = playlist[idx]
-        try {
-            mp?.stop(); mp?.release()
-        } catch (_: Exception) {}
+        try { mp?.stop(); mp?.release() } catch (_: Exception) {}
         mp = null
 
         try {
