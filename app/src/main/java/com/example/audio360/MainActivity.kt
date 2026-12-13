@@ -427,9 +427,8 @@ class MainActivity : Activity() {
                     Toast.makeText(this, "Online 8D song added!", Toast.LENGTH_SHORT).show()
                     if (!wasPlaying && hadNoSong) playAtIndex(playlist.size - 1)
                 } else if (cancel) tvSt.text = "● Stopped"
-                else Toast.makeText(this,             else Toast.makeText(this, AudioCompressor.lastError.ifEmpty { "Online conversion failed" }, Toast.LENGTH_LONG).show()
- , Toast.LENGTH_SHORT).show()
-            }
+                 else Toast.makeText(this@MainActivity, AudioCompressor.lastError.ifEmpty { "Online conversion failed" }, Toast.LENGTH_LONG).show()
+
         }.start()
     }
 
