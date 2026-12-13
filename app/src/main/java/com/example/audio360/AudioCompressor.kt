@@ -42,27 +42,31 @@ object AudioCompressor {
         onChunkReady: (ByteArray, Int) -> Boolean
     ): Boolean {
         lastError = ""
-        val tempDownload = File(outM4aFile.parentFile, "dl_${System.currentTimeMillis()}.m4a")
+        val tempDownload = File(outM4aFile.parentFile, "dl_${System.currentTimeMillis()}.tmp")
         return try {
-            val baseUrl = streamUrl
+            val cleanUrl = streamUrl
                 .replace(Regex("&range=[0-9-]+"), "")
                 .replace(Regex("&rn=[0-9]+"), "")
                 .replace(Regex("&rbuf=[0-9]+"), "")
 
-            val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
-
-            val conn = (URL(baseUrl).openConnection() as HttpURLConnection).apply {
+            val conn = (URL(cleanUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 12000
                 readTimeout = 20000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", ua)
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36")
                 setRequestProperty("Accept", "*/*")
-                setRequestProperty("Range", "bytes=0-")
             }
 
             val code = conn.responseCode
             if (code !in 200..299) {
-                lastError = "Stream HTTP $code"
+                lastError = "Download HTTP $code"
+                conn.disconnect()
+                return false
+            }
+
+            val cType = conn.contentType ?: ""
+            if (cType.contains("text/html", ignoreCase = true)) {
+                lastError = "Invalid HTML response from server"
                 conn.disconnect()
                 return false
             }
@@ -82,7 +86,7 @@ object AudioCompressor {
                         val dlPct = if (totalBytes > 0) {
                             ((downloaded * 35L) / totalBytes).toInt().coerceIn(1, 35)
                         } else {
-                            (1 + (downloaded / 120_000L).toInt()).coerceIn(1, 35)
+                            (1 + (downloaded / 100_000L).toInt()).coerceIn(1, 35)
                         }
                         if (dlPct != lastReported) {
                             lastReported = dlPct
@@ -93,12 +97,8 @@ object AudioCompressor {
             }
             conn.disconnect()
 
-            if (isCancelled()) {
-                lastError = "Cancelled"
-                return false
-            }
-            if (!tempDownload.exists() || tempDownload.length() < 8192) {
-                lastError = "Empty download (${tempDownload.length()}B)"
+            if (isCancelled() || !tempDownload.exists() || tempDownload.length() < 8192) {
+                lastError = "Incomplete audio download"
                 return false
             }
 
@@ -107,7 +107,7 @@ object AudioCompressor {
             val ok = runExtractionPipeline(ex, outM4aFile, isCancelled, { p ->
                 onProgress(35 + (p * 65) / 100)
             }, onChunkReady)
-            if (!ok && lastError.isEmpty()) lastError = "Codec/Muxer failed"
+            if (!ok && lastError.isEmpty()) lastError = "Audio conversion failed"
             ok
         } catch (e: Exception) {
             lastError = "${e.javaClass.simpleName}: ${e.message}"
@@ -136,7 +136,7 @@ object AudioCompressor {
                 if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) { idx = i; inFmt = f; break }
             }
             if (idx < 0 || inFmt == null) {
-                lastError = "No audio track in stream"
+                lastError = "No audio track found"
                 return false
             }
             ex.selectTrack(idx)
