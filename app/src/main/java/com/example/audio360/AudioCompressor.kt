@@ -38,64 +38,91 @@ object AudioCompressor {
     ): Boolean {
         val tempDownload = File(outM4aFile.parentFile, "dl_${System.currentTimeMillis()}.m4a")
         return try {
-            val cleanStreamUrl = streamUrl
+            val baseUrl = streamUrl
                 .replace(Regex("&range=[0-9-]+"), "")
                 .replace(Regex("&rn=[0-9]+"), "")
                 .replace(Regex("&rbuf=[0-9]+"), "")
 
-            val userAgents = listOf(
-                "com.google.android.apps.youtube.vr.oculus/1.65.09 (Linux; U; Android 14; Quest 3 Build/UP1A.231005.007.A1) gzip",
-                "com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 18_3_0 like Mac OS X;)",
-                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
-            )
+            val ua = "com.google.android.apps.youtube.vr.oculus/1.65.09 (Linux; U; Android 14; Quest 3 Build/UP1A.231005.007.A1) gzip"
 
-            var activeConn: HttpURLConnection? = null
-            for (ua in userAgents) {
-                try {
-                    val c = (URL(cleanStreamUrl).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 12000
-                        readTimeout = 20000
+            // YouTube-style 512KB chunked range streaming (bypasses single-stream throttling & timeouts)
+            val chunkSize = 524288L // 512 KB per request
+            var startByte = 0L
+            var totalBytes = -1L
+            var lastReported = -1
+            var rnCounter = 1
+
+            FileOutputStream(tempDownload).use { output ->
+                while (!isCancelled()) {
+                    val endByte = startByte + chunkSize - 1L
+                    val sep = if (baseUrl.contains("?")) "&" else "?"
+                    val chunkUrl = if (baseUrl.contains("googlevideo.")) {
+                        "$baseUrl${sep}range=$startByte-$endByte&rn=$rnCounter&rbuf=0"
+                    } else {
+                        baseUrl
+                    }
+                    rnCounter++
+
+                    val conn = (URL(chunkUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 10000
+                        readTimeout = 12000
                         instanceFollowRedirects = true
                         setRequestProperty("User-Agent", ua)
                         setRequestProperty("Accept", "*/*")
-                        setRequestProperty("Origin", "https://www.youtube." + "com")
-                        setRequestProperty("Referer", "https://www.youtube." + "com/")
+                        if (!baseUrl.contains("googlevideo.")) {
+                            setRequestProperty("Range", "bytes=$startByte-$endByte")
+                        }
                     }
-                    if (c.responseCode in 200..299) {
-                        activeConn = c
+
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        conn.disconnect()
                         break
-                    } else {
-                        c.disconnect()
                     }
-                } catch (_: Exception) {}
-            }
 
-            val conn = activeConn ?: return false
-            val totalBytes = conn.contentLength.toLong()
-            var downloaded = 0L
-            var lastReported = -1
-
-            conn.inputStream.use { input ->
-                FileOutputStream(tempDownload).use { output ->
-                    val buf = ByteArray(65536)
-                    while (!isCancelled()) {
-                        val r = input.read(buf)
-                        if (r <= 0) break
-                        output.write(buf, 0, r)
-                        downloaded += r
-                        val dlPct = if (totalBytes > 0) {
-                            ((downloaded * 35L) / totalBytes).toInt().coerceIn(1, 35)
+                    if (totalBytes < 0) {
+                        val clenMatch = Regex("[?&]clen=([0-9]+)").find(baseUrl)
+                        if (clenMatch != null) {
+                            totalBytes = clenMatch.groupValues[1].toLongOrNull() ?: -1L
                         } else {
-                            (1 + (downloaded / 100_000L).toInt()).coerceIn(1, 35)
-                        }
-                        if (dlPct != lastReported) {
-                            lastReported = dlPct
-                            onProgress(dlPct)
+                            val cr = conn.getHeaderField("Content-Range") ?: ""
+                            if (cr.contains("/")) {
+                                totalBytes = cr.substringAfter("/").trim().toLongOrNull() ?: -1L
+                            }
                         }
                     }
+
+                    var chunkRead = 0L
+                    conn.inputStream.use { input ->
+                        val buf = ByteArray(32768)
+                        while (!isCancelled()) {
+                            val r = input.read(buf)
+                            if (r <= 0) break
+                            output.write(buf, 0, r)
+                            chunkRead += r
+                        }
+                    }
+                    conn.disconnect()
+
+                    if (chunkRead <= 0L) break
+                    startByte += chunkRead
+
+                    val dlPct = if (totalBytes > 0) {
+                        ((startByte * 35L) / totalBytes).toInt().coerceIn(1, 35)
+                    } else {
+                        (1 + (startByte / 120_000L).toInt()).coerceIn(1, 35)
+                    }
+                    if (dlPct != lastReported) {
+                        lastReported = dlPct
+                        onProgress(dlPct)
+                    }
+
+                    if (totalBytes > 0 && startByte >= totalBytes) break
+                    if (!baseUrl.contains("googlevideo.") && chunkRead < chunkSize) break
                 }
             }
-            if (isCancelled() || !tempDownload.exists() || tempDownload.length() < 4096) return false
+
+            if (isCancelled() || !tempDownload.exists() || tempDownload.length() < 8192) return false
 
             val ex = MediaExtractor()
             ex.setDataSource(tempDownload.absolutePath)
