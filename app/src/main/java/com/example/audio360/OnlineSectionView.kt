@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.text.Html
 import android.text.TextUtils
 import android.view.*
 import android.widget.*
@@ -28,7 +29,8 @@ class OnlineSectionView(
         val title: String,
         val author: String,
         val durationText: String,
-        val directM4aUrl: String
+        val videoId: String,
+        val directM4aUrl: String = ""
     )
 
     private val offlineLayout: LinearLayout
@@ -52,24 +54,6 @@ class OnlineSectionView(
 
     private var activeMode = 0
     private var downX = 0f
-
-    private val cobaltEndpoints = listOf(
-        "https://cobalt-api.meowing." + "de",
-        "https://cobalt-backend.canine." + "tools",
-        "https://cbl.bloat." + "cat"
-    )
-
-    private val pipedEndpoints = listOf(
-        "https://pipedapi." + "kavin.rocks",
-        "https://pipedapi." + "adminforge.de",
-        "https://pipedapi." + "smnz.de"
-    )
-
-    private val invidiousEndpoints = listOf(
-        "https://inv.nadeko." + "net",
-        "https://invidious.nerdvpn." + "de",
-        "https://yewtu." + "be"
-    )
 
     private val musicSearchApis = listOf(
         "https://saavn.sumit." + "co/api/search/songs?limit=15&query=",
@@ -335,7 +319,7 @@ class OnlineSectionView(
             maxLines = 2; ellipsize = TextUtils.TruncateAt.END
         }
         tvPreviewSub = TextView(ctx).apply {
-            text = "Channel • Exact Audio"; textSize = 12.5f; setTextColor(Color.parseColor("#94A3B8"))
+            text = "Channel • Exact Video Audio"; textSize = 12.5f; setTextColor(Color.parseColor("#94A3B8"))
             setPadding(0, 6, 0, 20)
         }
         val btnAddFetchedSong = Button(ctx).apply {
@@ -470,62 +454,104 @@ class OnlineSectionView(
         }
     }
 
-    private fun fetchYouTubeTitle(videoId: String): Pair<String, String> {
-        try {
-            val ytUrl = URLEncoder.encode("https://www.youtube." + "com/watch?v=$videoId", "UTF-8")
-            val oembed = "https://www.youtube." + "com/oembed?url=$ytUrl&format=json"
-            val conn = (URL(oembed).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000; readTimeout = 5000
-            }
-            if (conn.responseCode == 200) {
-                val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                val t = j.optString("title", "")
-                val a = j.optString("author_name", "Music")
-                if (t.isNotEmpty()) return Pair(t, a)
-            }
-        } catch (_: Exception) {}
-        return Pair("", "")
-    }
-
-    private fun isValidExtractableHeader(testUrl: String): Boolean {
-        return try {
-            val conn = (URL(testUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 5000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                setRequestProperty("Range", "bytes=0-15")
-            }
-            val code = conn.responseCode
-            val cType = conn.contentType ?: ""
-            if (code !in 200..299 || cType.contains("text/html", ignoreCase = true)) {
-                conn.disconnect()
-                return false
-            }
-            val head = ByteArray(12)
-            val r = conn.inputStream.use { it.read(head) }
-            conn.disconnect()
-            if (r < 8) return false
-            val isMp4 = (head[4] == 'f'.code.toByte() && head[5] == 't'.code.toByte() && head[6] == 'y'.code.toByte() && head[7] == 'p'.code.toByte())
-            val isId3 = (head[0] == 'I'.code.toByte() && head[1] == 'D'.code.toByte() && head[2] == '3'.code.toByte())
-            val isMp3 = ((head[0].toInt() and 0xFF) == 0xFF && (head[1].toInt() and 0xE0) == 0xE0)
-            isMp4 || isId3 || isMp3
-        } catch (_: Exception) {
-            false
+    @Suppress("DEPRECATION")
+    private fun decodeHtmlEntities(s: String): String {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            Html.fromHtml(s, Html.FROM_HTML_MODE_LEGACY).toString()
+        } else {
+            Html.fromHtml(s).toString()
         }
     }
 
-    // 1. Direct exact YouTube video audio stream extractor (Cobalt + Piped + Invidious)
-    private fun tryDirectYouTubeStream(videoId: String): String {
+    // 1. Direct exact YouTube video audio extractor (For ANY channel, remix, local, or brand video!)
+    private fun extractExactYouTubeVideoAudio(videoId: String): OnlineTrack? {
+        // Method A: YouTube TVHTML5_SIMPLY_EMBEDDED_PLAYER + WEB_REMIX (Returns direct unencrypted URL for many videos)
+        val clients = listOf(
+            Triple("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", "Mozilla/5.0 (SMART-TV; Linux; Tizen 8.0) AppleWebKit/537.36"),
+            Triple("IOS", "20.11.6", "com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 18_3_0 like Mac OS X;)"),
+            Triple("ANDROID_VR", "1.65.09", "com.google.android.apps.youtube.vr.oculus/1.65.09 (Linux; U; Android 14; Quest 3 Build/UP1A.231005.007.A1) gzip")
+        )
+
+        var extractedTitle = ""
+        var extractedAuthor = "YouTube"
+
+        for ((cName, cVer, ua) in clients) {
+            try {
+                val apiUrl = "https://www.youtube." + "com/youtubei/v1/player?prettyPrint=false"
+                val contextObj = JSONObject().apply {
+                    put("client", JSONObject().apply {
+                        put("clientName", cName)
+                        put("clientVersion", cVer)
+                        put("hl", "en")
+                        put("gl", "IN")
+                    })
+                    if (cName.contains("EMBEDDED")) {
+                        put("thirdParty", JSONObject().apply {
+                            put("embedUrl", "https://www.youtube." + "com/")
+                        })
+                    }
+                }
+                val payload = JSONObject().apply {
+                    put("videoId", videoId)
+                    put("context", contextObj)
+                }
+                val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("User-Agent", ua)
+                }
+                OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+                if (conn.responseCode == 200) {
+                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    val vd = json.optJSONObject("videoDetails")
+                    if (vd != null) {
+                        val t = vd.optString("title", "")
+                        if (t.isNotEmpty()) extractedTitle = t
+                        val a = vd.optString("author", "")
+                        if (a.isNotEmpty()) extractedAuthor = a
+                    }
+                    val sd = json.optJSONObject("streamingData")
+                    val adaptive = sd?.optJSONArray("adaptiveFormats") ?: JSONArray()
+                    for (i in 0 until adaptive.length()) {
+                        val f = adaptive.getJSONObject(i)
+                        val mime = f.optString("mimeType", "")
+                        val u = f.optString("url", "")
+                        // Only pick direct unthrottled audio/mp4 URLs that respond with HTTP 200
+                        if (u.isNotEmpty() && mime.startsWith("audio/mp4")) {
+                            val testConn = (URL(u).openConnection() as HttpURLConnection).apply {
+                                requestMethod = "HEAD"
+                                connectTimeout = 4000; readTimeout = 4000
+                                setRequestProperty("User-Agent", ua)
+                            }
+                            val ok = testConn.responseCode in 200..299
+                            testConn.disconnect()
+                            if (ok) {
+                                return OnlineTrack(extractedTitle.ifEmpty { "YouTube_8D_Audio" }, extractedAuthor, "Exact Video Audio", videoId, u)
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        // Method B: Live Cobalt v10 instances (Direct exact video audio converter)
+        val liveCobaltApis = listOf(
+            "https://cobalt-api.kwiatekmiki." + "com",
+            "https://cobalt.blackcat." + "swe",
+            "https://cobalt.canine." + "tools"
+        )
         val fullYtUrl = "https://www.youtube." + "com/watch?v=$videoId"
-        for (endpoint in cobaltEndpoints) {
+        for (ep in liveCobaltApis) {
             try {
                 val payload = JSONObject().apply {
                     put("url", fullYtUrl)
                     put("downloadMode", "audio")
                     put("audioFormat", "mp3")
                 }
-                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                val conn = (URL(ep).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     doOutput = true
                     connectTimeout = 5000
@@ -536,36 +562,69 @@ class OnlineSectionView(
                 }
                 OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
                 if (conn.responseCode == 200) {
-                    val resJson = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                    val streamUrl = resJson.optString("url", "")
-                    if (streamUrl.startsWith("http") && isValidExtractableHeader(streamUrl)) return streamUrl
-                }
-            } catch (_: Exception) {}
-        }
-
-        for (base in pipedEndpoints) {
-            try {
-                val conn = (URL("$base/streams/$videoId").openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5000; readTimeout = 5000
-                }
-                if (conn.responseCode == 200) {
-                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                    val streams = json.optJSONArray("audioStreams") ?: JSONArray()
-                    for (i in 0 until streams.length()) {
-                        val s = streams.getJSONObject(i)
-                        val mime = s.optString("mimeType", "")
-                        val u = s.optString("url", "")
-                        if (u.isNotEmpty() && (mime.contains("mp4") || mime.contains("m4a")) && isValidExtractableHeader(u)) return u
+                    val res = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    val streamUrl = res.optString("url", "")
+                    if (streamUrl.startsWith("http")) {
+                        val title = extractedTitle.ifEmpty { fetchYouTubeTitleReliable(videoId).first.ifEmpty { "YouTube_8D_Audio" } }
+                        return OnlineTrack(title, extractedAuthor, "Exact Video Audio", videoId, streamUrl)
                     }
                 }
             } catch (_: Exception) {}
         }
 
-        for (base in invidiousEndpoints) {
-            val testUrl = "$base/latest_version?id=$videoId&itag=140&local=true"
-            if (isValidExtractableHeader(testUrl)) return testUrl
+        // Return metadata even if direct stream needed fallback
+        if (extractedTitle.isNotEmpty()) {
+            return OnlineTrack(extractedTitle, extractedAuthor, "", videoId, "")
         }
-        return ""
+        return null
+    }
+
+    private fun fetchYouTubeTitleReliable(videoId: String): Pair<String, String> {
+        val watchUrl = "https://www.youtube." + "com/watch?v=$videoId"
+        val encUrl = URLEncoder.encode(watchUrl, "UTF-8")
+
+        try {
+            val conn = (URL("https://www.youtube." + "com/oembed?url=$encUrl&format=json").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4500; readTimeout = 4500
+            }
+            if (conn.responseCode == 200) {
+                val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val t = j.optString("title", "")
+                val a = j.optString("author_name", "Music")
+                if (t.isNotEmpty()) return Pair(t, a)
+            }
+        } catch (_: Exception) {}
+
+        try {
+            val conn = (URL("https://noembed." + "com/embed?url=$encUrl").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4500; readTimeout = 4500
+            }
+            if (conn.responseCode == 200) {
+                val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val t = j.optString("title", "")
+                val a = j.optString("author_name", "Music")
+                if (t.isNotEmpty()) return Pair(t, a)
+            }
+        } catch (_: Exception) {}
+
+        try {
+            val conn = (URL(watchUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5500; readTimeout = 5500
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36")
+            }
+            if (conn.responseCode == 200) {
+                val html = conn.inputStream.bufferedReader().use { it.readText() }
+                val m = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(html)
+                if (m != null) {
+                    val rawTitle = decodeHtmlEntities(m.groupValues[1]).replace(" - YouTube", "").trim()
+                    if (rawTitle.isNotEmpty() && !rawTitle.equals("YouTube", ignoreCase = true)) {
+                        return Pair(rawTitle, "YouTube")
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        return Pair("", "")
     }
 
     private fun queryStudioM4aTracks(rawQuery: String): List<OnlineTrack> {
@@ -573,8 +632,10 @@ class OnlineSectionView(
         val cleanQ = rawQuery
             .replace(Regex("\\(.*?\\)"), "")
             .replace(Regex("\\[.*?\\]"), "")
-            .replace(Regex("(?i)official|video|audio|lyrics|full song|4k|hd|8d|lyrical|status|song"), "")
+            .replace(Regex("(?i)official|video|audio|lyrics|lyrical|full song|4k|hd|8d|status|song|ft\\.|feat\\."), "")
             .replace("|", " ")
+            .replace("-", " ")
+            .replace(Regex("\\s+"), " ")
             .trim()
             .ifEmpty { rawQuery }
 
@@ -593,19 +654,16 @@ class OnlineSectionView(
                     val resultsArr = dataObj?.optJSONArray("results") ?: JSONArray()
                     for (i in 0 until resultsArr.length()) {
                         val s = resultsArr.getJSONObject(i)
-                        val title = s.optString("name", "")
-                            .replace("&quot;", "\"")
-                            .replace("&amp;", "&")
-                            .replace("&#039;", "'")
+                        val title = decodeHtmlEntities(s.optString("name", ""))
                         var artist = "Music"
                         val artistsObj = s.optJSONObject("artists")
                         if (artistsObj != null) {
                             val prim = artistsObj.optJSONArray("primary")
                             if (prim != null && prim.length() > 0) {
-                                artist = prim.getJSONObject(0).optString("name", "Music")
+                                artist = decodeHtmlEntities(prim.getJSONObject(0).optString("name", "Music"))
                             }
                         } else if (s.has("primaryArtists")) {
-                            artist = s.optString("primaryArtists", "Music")
+                            artist = decodeHtmlEntities(s.optString("primaryArtists", "Music"))
                         }
                         val dur = s.optInt("duration", 0)
                         val durStr = if (dur > 0) String.format("%02d:%02d", dur / 60, dur % 60) else "320kbps"
@@ -621,7 +679,7 @@ class OnlineSectionView(
                             }
                         }
                         if (title.isNotEmpty() && bestM4a.isNotEmpty()) {
-                            list.add(OnlineTrack(title, artist, durStr, bestM4a))
+                            list.add(OnlineTrack(title, artist, durStr, "", bestM4a))
                         }
                     }
                     if (list.isNotEmpty()) break
@@ -631,17 +689,16 @@ class OnlineSectionView(
         return list
     }
 
-    // Picks the closest title match instead of blindly taking index 0
     private fun pickBestMatchingTrack(ytTitle: String, candidates: List<OnlineTrack>): OnlineTrack {
-        val coreTitle = ytTitle.substringBefore("|").substringBefore("-").substringBefore("(").trim().lowercase()
+        val coreTitle = ytTitle.substringBefore("|").substringBefore("-").substringBefore("(").substringBefore("[").trim().lowercase()
         return candidates.maxByOrNull { cand ->
             val cLower = cand.title.lowercase()
             var score = 0
             if (cLower == coreTitle) score += 100
-            if (cLower.contains(coreTitle) || coreTitle.contains(cLower)) score += 50
+            if (cLower.contains(coreTitle) || coreTitle.contains(cLower)) score += 60
             val words = coreTitle.split(" ").filter { it.length > 2 }
             for (w in words) {
-                if (cLower.contains(w)) score += 10
+                if (cLower.contains(w)) score += 15
             }
             score
         } ?: candidates[0]
@@ -655,37 +712,41 @@ class OnlineSectionView(
             linkPreviewCard.visibility = View.GONE
             return
         }
-        tvLinkStatus.text = "Fetching exact YouTube song..."
+        tvLinkStatus.text = "Extracting exact YouTube video audio..."
         linkPreviewCard.visibility = View.GONE
         Thread {
-            val (ytTitle, ytAuthor) = fetchYouTubeTitle(vid)
-            val directYtStream = tryDirectYouTubeStream(vid)
-            if (directYtStream.isNotEmpty()) {
-                val exact = OnlineTrack(ytTitle.ifEmpty { "YouTube_8D_Song" }, ytAuthor.ifEmpty { "YouTube" }, "Exact Video Audio", directYtStream)
+            // Step 1: Try exact direct YouTube video audio first
+            val exactVideo = extractExactYouTubeVideoAudio(vid)
+            if (exactVideo != null && exactVideo.directM4aUrl.isNotEmpty()) {
                 post {
-                    fetchedLinkTrack = exact
-                    tvPreviewTitle.text = exact.title
-                    tvPreviewSub.text = "${exact.author} • Exact Video Audio"
+                    fetchedLinkTrack = exactVideo
+                    tvPreviewTitle.text = exactVideo.title
+                    tvPreviewSub.text = "${exactVideo.author} • Exact Video Audio"
                     tvLinkStatus.text = "Exact video audio ready! Tap '+ Add to 8D Playlist'"
                     linkPreviewCard.visibility = View.VISIBLE
                 }
                 return@Thread
             }
 
-            // Smart best-match fallback using core title + artist
-            val coreSearch = ytTitle.substringBefore("|").substringBefore("[").trim()
-            val matches = if (coreSearch.isNotEmpty()) queryStudioM4aTracks(coreSearch) else emptyList()
+            // Step 2: Use video title for exact studio M4A match
+            val ytTitle = exactVideo?.title?.ifEmpty { fetchYouTubeTitleReliable(vid).first } ?: fetchYouTubeTitleReliable(vid).first
+            val corePart = ytTitle.substringBefore("|").substringBefore("-").substringBefore("(").substringBefore("[").trim()
+            var matches = if (corePart.isNotEmpty()) queryStudioM4aTracks(corePart) else emptyList()
+            if (matches.isEmpty() && ytTitle.isNotEmpty()) {
+                val shortWords = ytTitle.replace(Regex("[^a-zA-Z0-9\\s]"), " ").trim().split(Regex("\\s+")).take(3).joinToString(" ")
+                if (shortWords.isNotEmpty()) matches = queryStudioM4aTracks(shortWords)
+            }
+
             post {
                 if (matches.isNotEmpty()) {
                     val best = pickBestMatchingTrack(ytTitle, matches)
-                    val finalTrack = OnlineTrack(best.title, best.author, best.durationText, best.directM4aUrl)
-                    fetchedLinkTrack = finalTrack
-                    tvPreviewTitle.text = finalTrack.title
-                    tvPreviewSub.text = "${finalTrack.author} • ${finalTrack.durationText} M4A"
+                    fetchedLinkTrack = best
+                    tvPreviewTitle.text = best.title
+                    tvPreviewSub.text = "${best.author} • ${best.durationText} M4A"
                     tvLinkStatus.text = "Matched song ready! Tap '+ Add to 8D Playlist'"
                     linkPreviewCard.visibility = View.VISIBLE
                 } else {
-                    tvLinkStatus.text = "Could not match this video. Try searching song name!"
+                    tvLinkStatus.text = if (ytTitle.isEmpty()) "Could not read video info. Try Search tab!" else "No audio found for '$corePart'. Try Search tab!"
                 }
             }
         }.start()
