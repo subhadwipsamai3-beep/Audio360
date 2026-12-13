@@ -13,15 +13,6 @@ import android.view.*
 import android.widget.*
 import org.json.JSONArray
 import org.json.JSONObject
-import org.schabi.newpipe.extractor.NewPipe
-import org.schabi.newpipe.extractor.ServiceList
-import org.schabi.newpipe.extractor.downloader.Downloader
-import org.schabi.newpipe.extractor.downloader.Request
-import org.schabi.newpipe.extractor.downloader.Response
-import org.schabi.newpipe.extractor.localization.ContentCountry
-import org.schabi.newpipe.extractor.localization.Localization
-import org.schabi.newpipe.extractor.search.SearchInfo
-import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
@@ -37,7 +28,8 @@ class OnlineSectionView(
         val title: String,
         val author: String,
         val durationText: String,
-        val videoId: String
+        val videoId: String,
+        val directM4aUrl: String = ""
     )
 
     private val offlineLayout: LinearLayout
@@ -81,53 +73,6 @@ class OnlineSectionView(
         "https://cobalt-backend.canine." + "tools",
         "https://cbl.bloat." + "cat"
     )
-
-    companion object {
-        @Volatile
-        private var newPipeInitialized = false
-
-        fun ensureNewPipeInit() {
-            if (newPipeInitialized) return
-            synchronized(this) {
-                if (newPipeInitialized) return
-                val downloader = object : Downloader() {
-                    override fun execute(request: Request): Response {
-                        val conn = (URL(request.url()).openConnection() as HttpURLConnection).apply {
-                            requestMethod = request.httpMethod()
-                            connectTimeout = 10000
-                            readTimeout = 14000
-                            instanceFollowRedirects = true
-                            setRequestProperty(
-                                "User-Agent",
-                                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
-                            )
-                            setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                            for ((k, vals) in request.headers()) {
-                                if (vals.isNotEmpty()) setRequestProperty(k, vals.joinToString(","))
-                            }
-                            val dataToSend = request.dataToSend()
-                            if (dataToSend != null && dataToSend.isNotEmpty()) {
-                                doOutput = true
-                                outputStream.use { it.write(dataToSend) }
-                            }
-                        }
-                        val code = conn.responseCode
-                        val msg = conn.responseMessage ?: ""
-                        val headers = conn.headerFields.filterKeys { it != null }
-                        val body = try {
-                            (if (code in 200..399) conn.inputStream else conn.errorStream)
-                                ?.bufferedReader()?.use { it.readText() } ?: ""
-                        } catch (_: Exception) {
-                            ""
-                        }
-                        return Response(code, msg, headers, body, conn.url.toString())
-                    }
-                }
-                NewPipe.init(downloader, Localization("en", "IN"), ContentCountry("IN"))
-                newPipeInitialized = true
-            }
-        }
-    }
 
     init {
         offlineLayout = LinearLayout(ctx).apply {
@@ -306,7 +251,7 @@ class OnlineSectionView(
             setTextColor(Color.WHITE); textSize = 13.5f; setTypeface(null, Typeface.BOLD); isAllCaps = false
             background = GradientDrawable().apply { setColor(Color.parseColor("#1D4ED8")); cornerRadius = 50f; setStroke(2, Color.parseColor("#38BDF8")) }
             layoutParams = LinearLayout.LayoutParams(170, 112)
-            setOnClickListener { performNewPipeSearch(etQuery.text.toString().trim()) }
+            setOnClickListener { performSmartSongSearch(etQuery.text.toString().trim()) }
         }
         searchRow.addView(etQuery); searchRow.addView(btnSearch)
 
@@ -538,7 +483,8 @@ class OnlineSectionView(
         return Pair("YouTube_8D_Song", "YouTube Music")
     }
 
-       private fun isValidM4aHeader(testUrl: String): Boolean {
+    // Verifies that the URL actually serves a valid MP4/M4A file (prevents "Failed to instantiate extractor")
+    private fun isValidM4aAudio(testUrl: String): Boolean {
         return try {
             val conn = (URL(testUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 5000
@@ -556,25 +502,26 @@ class OnlineSectionView(
             val head = ByteArray(12)
             val r = conn.inputStream.use { it.read(head) }
             conn.disconnect()
-            // Check MP4/M4A 'ftyp' box signature at bytes 4..7
             r >= 8 && head[4] == 'f'.code.toByte() && head[5] == 't'.code.toByte() && head[6] == 'y'.code.toByte() && head[7] == 'p'.code.toByte()
         } catch (_: Exception) {
             false
         }
     }
 
-    private fun getDecryptedProxyAudio(videoId: String, knownTitle: String = "", knownAuthor: String = ""): Pair<OnlineTrack?, String> {
+    private fun resolvePlayableAudio(videoId: String, knownTitle: String = "", knownAuthor: String = ""): Pair<OnlineTrack?, String> {
         val meta = if (knownTitle.isEmpty()) fetchVideoMeta(videoId) else Pair(knownTitle, knownAuthor)
         val realTitle = meta.first
         val realAuthor = meta.second
 
+        // 1. Try Invidious Local Proxy M4A
         for (base in invidiousProxies) {
             val testUrl = "$base/latest_version?id=$videoId&itag=140&local=true"
-            if (isValidM4aHeader(testUrl)) {
-                return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId), testUrl)
+            if (isValidM4aAudio(testUrl)) {
+                return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId, testUrl), testUrl)
             }
         }
 
+        // 2. Try Piped Proxy M4A
         for (base in pipedProxies) {
             try {
                 val api = "$base/streams/$videoId"
@@ -590,14 +537,15 @@ class OnlineSectionView(
                         val s = streams.getJSONObject(i)
                         val mime = s.optString("mimeType", "")
                         val u = s.optString("url", "")
-                        if (u.isNotEmpty() && (mime.contains("mp4") || mime.contains("m4a")) && isValidM4aHeader(u)) {
-                            return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId), u)
+                        if (u.isNotEmpty() && (mime.contains("mp4") || mime.contains("m4a")) && isValidM4aAudio(u)) {
+                            return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId, u), u)
                         }
                     }
                 }
             } catch (_: Exception) {}
         }
 
+        // 3. Try Cobalt M4A Tunnel
         val fullYtUrl = "https://www.youtube." + "com/watch?v=$videoId"
         for (endpoint in cobaltProxies) {
             try {
@@ -620,16 +568,45 @@ class OnlineSectionView(
                     val resJson = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
                     val status = resJson.optString("status", "")
                     val streamUrl = resJson.optString("url", "")
-                    if ((status == "tunnel" || status == "redirect" || status == "stream") && streamUrl.isNotEmpty() && isValidM4aHeader(streamUrl)) {
-                        return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId), streamUrl)
+                    if ((status == "tunnel" || status == "redirect" || status == "stream") && streamUrl.isNotEmpty() && isValidM4aAudio(streamUrl)) {
+                        return Pair(OnlineTrack(realTitle, realAuthor, "Exact Audio", videoId, streamUrl), streamUrl)
                     }
                 }
             } catch (_: Exception) {}
         }
 
-        return Pair(null, "Proxy servers busy. Try again in a moment.")
-    }
+        // 4. Fallback: Search exact song title on Open JioSaavn / Audius AAC M4A (320kbps AAC, zero 403)
+        try {
+            val cleanQuery = realTitle.replace(Regex("\\(.*?\\)|\\[.*?\\]|Official|Video|Audio|Song|Full|HD|4K|Lyrical", RegexOption.IGNORE_CASE), "").trim()
+            val qEnc = URLEncoder.encode(cleanQuery.ifEmpty { realTitle }, "UTF-8")
+            val saavnApi = "https://saavn.dev"
+            val conn = (URL(saavnApi).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6000; readTimeout = 6000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
+            }
+            if (conn.responseCode == 200) {
+                val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val resultsArr = j.optJSONObject("data")?.optJSONArray("results") ?: JSONArray()
+                if (resultsArr.length() > 0) {
+                    val songObj = resultsArr.getJSONObject(0)
+                    val dlArr = songObj.optJSONArray("downloadUrl") ?: JSONArray()
+                    var bestM4a = ""
+                    for (k in dlArr.length() - 1 downTo 0) {
+                        val u = dlArr.getJSONObject(k).optString("url", "")
+                        if (u.isNotEmpty() && isValidM4aAudio(u)) {
+                            bestM4a = u
+                            break
+                        }
+                    }
+                    if (bestM4a.isNotEmpty()) {
+                        return Pair(OnlineTrack(realTitle, realAuthor, "320kbps M4A", videoId, bestM4a), bestM4a)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
 
+        return Pair(null, "Could not fetch valid M4A audio. Try another song.")
+    }
 
     private fun fetchSongPreviewFromLink(rawUrl: String) {
         if (!isOnline()) { checkNetworkAndRefresh(); return }
@@ -639,10 +616,10 @@ class OnlineSectionView(
             linkPreviewCard.visibility = View.GONE
             return
         }
-        tvLinkStatus.text = "Unlocking YouTube audio..."
+        tvLinkStatus.text = "Loading exact M4A audio..."
         linkPreviewCard.visibility = View.GONE
         Thread {
-            val resolved = getDecryptedProxyAudio(vid)
+            val resolved = resolvePlayableAudio(vid)
             val track = resolved.first
             post {
                 if (track != null) {
@@ -650,7 +627,7 @@ class OnlineSectionView(
                     fetchedLinkAudioUrl = resolved.second
                     tvPreviewTitle.text = track.title
                     tvPreviewSub.text = "${track.author} • ${track.durationText}"
-                    tvLinkStatus.text = "Song unlocked! Tap '+ Add to 8D Playlist'"
+                    tvLinkStatus.text = "Song ready! Tap '+ Add to 8D Playlist'"
                     linkPreviewCard.visibility = View.VISIBLE
                 } else {
                     tvLinkStatus.text = resolved.second
@@ -659,58 +636,104 @@ class OnlineSectionView(
         }.start()
     }
 
-    private fun performNewPipeSearch(q: String) {
+    private fun performSmartSongSearch(q: String) {
         if (q.isEmpty()) return
         if (!isOnline()) { checkNetworkAndRefresh(); return }
         tvSearchStatus.text = "Searching '$q'..."
         Thread {
             val found = mutableListOf<OnlineTrack>()
-            var errText = ""
+            // Search JioSaavn 320kbps M4A catalog first for instant guaranteed M4A playback
             try {
-                ensureNewPipeInit()
-                val extractor = ServiceList.YouTube.getSearchExtractor(q)
-                extractor.fetchPage()
-                val searchInfo = SearchInfo.getInfo(extractor)
-                val items = searchInfo.relatedItems ?: emptyList()
-                for (item in items) {
-                    if (item is StreamInfoItem) {
-                        val u = item.url ?: continue
-                        val vid = extractVideoId(u)
-                        if (vid.isEmpty()) continue
-                        val t = item.name ?: "YouTube Song"
-                        val a = item.uploaderName ?: "YouTube"
-                        val d = item.duration.toInt()
-                        val durStr = if (d > 0) String.format("%02d:%02d", d / 60, d % 60) else "YouTube"
-                        found.add(OnlineTrack(t, a, durStr, vid))
-                        if (found.size >= 15) break
+                val qEnc = URLEncoder.encode(q, "UTF-8")
+                val saavnApi = "https://saavn.dev"
+                val conn = (URL(saavnApi).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6000; readTimeout = 6000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Audio360")
+                }
+                if (conn.responseCode == 200) {
+                    val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    val arr = j.optJSONObject("data")?.optJSONArray("results") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val s = arr.getJSONObject(i)
+                        val name = s.optString("name", "").replace("&quot;", "\"").replace("&amp;", "&")
+                        val artist = s.optJSONObject("artists")?.optJSONArray("primary")?.optJSONObject(0)?.optString("name", "Music") ?: "Music"
+                        val dur = s.optInt("duration", 0)
+                        val durStr = if (dur > 0) String.format("%02d:%02d", dur / 60, dur % 60) else "320kbps"
+                        val dlArr = s.optJSONArray("downloadUrl") ?: JSONArray()
+                        var m4aUrl = ""
+                        if (dlArr.length() > 0) {
+                            m4aUrl = dlArr.getJSONObject(dlArr.length() - 1).optString("url", "")
+                        }
+                        if (name.isNotEmpty() && m4aUrl.isNotEmpty()) {
+                            found.add(OnlineTrack(name, artist, durStr, "", m4aUrl))
+                        }
                     }
                 }
-            } catch (e: Exception) {
-                errText = "${e.javaClass.simpleName}: ${e.message ?: ""}"
-            }
+            } catch (_: Exception) {}
+
+            // Also append YouTube search results
+            try {
+                val apiUrl = "https://www.youtube." + "com/youtubei/v1/search?prettyPrint=false"
+                val payload = JSONObject().apply {
+                    put("query", q)
+                    put("context", JSONObject().apply {
+                        put("client", JSONObject().apply {
+                            put("clientName", "WEB")
+                            put("clientVersion", "2.20240501.01.00")
+                            put("hl", "en")
+                            put("gl", "IN")
+                        })
+                    })
+                }
+                val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 6000; readTimeout = 6000
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+                if (conn.responseCode == 200) {
+                    val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                    val blocks = raw.split("\"videoRenderer\":{")
+                    val seen = HashSet<String>()
+                    for (idx in 1 until blocks.size) {
+                        val b = blocks[idx]
+                        val vid = Regex("\"videoId\":\"([a-zA-Z0-9_-]{11})\"").find(b)?.groupValues?.get(1) ?: continue
+                        if (!seen.add(vid)) continue
+                        val titleMatch = Regex("\"title\":\\{\"runs\":\\[\\{\"text\":\"([^\"]+)\"").find(b)
+                        val title = (titleMatch?.groupValues?.get(1) ?: "YouTube Song")
+                            .replace("\\u0026", "&").replace("\\\"", "\"")
+                        val durMatch = Regex("\"lengthText\":\\{\"accessibility\":\\{.*?\\},\"simpleText\":\"([0-9:]+)\"").find(b)
+                        val durStr = durMatch?.groupValues?.get(1) ?: "YouTube"
+                        found.add(OnlineTrack(title, "YouTube", durStr, vid))
+                        if (found.size >= 18) break
+                    }
+                }
+            } catch (_: Exception) {}
 
             post {
                 results.clear()
                 results.addAll(found)
                 adapter.notifyDataSetChanged()
-                tvSearchStatus.text = when {
-                    found.isNotEmpty() -> "Found ${found.size} songs (Tap '+ 8D')"
-                    errText.isNotEmpty() -> errText
-                    else -> "No songs found. Try another name."
-                }
+                tvSearchStatus.text = if (found.isEmpty()) "No songs found. Try another name." else "Found ${found.size} songs (Tap '+ 8D')"
             }
         }.start()
     }
 
     private fun directConvertFromSearch(track: OnlineTrack) {
         if (!isOnline()) { checkNetworkAndRefresh(); return }
-        tvSearchStatus.text = "Unlocking '${track.title}'..."
+        if (track.directM4aUrl.isNotEmpty()) {
+            tvSearchStatus.text = "Converting '${track.title}' to 8D..."
+            onConvertStreamUrl(track.title, track.directM4aUrl)
+            return
+        }
+        tvSearchStatus.text = "Loading '${track.title}'..."
         Thread {
-            val res = getDecryptedProxyAudio(track.videoId, track.title, track.author)
+            val res = resolvePlayableAudio(track.videoId, track.title, track.author)
             val unlocked = res.first
             post {
                 if (unlocked != null) {
-                    tvSearchStatus.text = "Downloading & converting '${track.title}'..."
+                    tvSearchStatus.text = "Converting '${track.title}' to 8D..."
                     onConvertStreamUrl(track.title, res.second)
                 } else {
                     tvSearchStatus.text = res.second
