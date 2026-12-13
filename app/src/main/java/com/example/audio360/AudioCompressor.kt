@@ -29,27 +29,6 @@ object AudioCompressor {
         }
     }
 
-    fun convertLocalFileDirectToM4a(
-        tempAudioFile: File,
-        outM4aFile: File,
-        isCancelled: () -> Boolean,
-        onProgress: (Int) -> Unit,
-        onChunkReady: (ByteArray, Int) -> Boolean
-    ): Boolean {
-        val ex = MediaExtractor()
-        return try {
-            ex.setDataSource(tempAudioFile.absolutePath)
-            runExtractionPipeline(ex, outM4aFile, isCancelled, { p ->
-                onProgress(35 + (p * 65) / 100)
-            }, onChunkReady)
-        } catch (_: Exception) {
-            try { ex.release() } catch (_: Exception) {}
-            false
-        } finally {
-            tempAudioFile.delete()
-        }
-    }
-
     fun convertUrlDirectToM4a(
         streamUrl: String,
         outM4aFile: File,
@@ -57,19 +36,15 @@ object AudioCompressor {
         onProgress: (Int) -> Unit,
         onChunkReady: (ByteArray, Int) -> Boolean
     ): Boolean {
-        if (streamUrl.startsWith("LOCAL_FILE:")) {
-            val f = File(streamUrl.removePrefix("LOCAL_FILE:"))
-            return convertLocalFileDirectToM4a(f, outM4aFile, isCancelled, onProgress, onChunkReady)
-        }
-
         val tempDownload = File(outM4aFile.parentFile, "dl_${System.currentTimeMillis()}.tmp")
         return try {
             val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10000
-                readTimeout = 15000
+                connectTimeout = 12000
+                readTimeout = 20000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
-                setRequestProperty("Referer", "https://m.youtube." + "com/")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:134.0) Gecko/20100101 Firefox/134.0")
+                setRequestProperty("Accept", "*/*")
+                setRequestProperty("Range", "bytes=0-")
             }
             if (conn.responseCode !in 200..299) return false
 
