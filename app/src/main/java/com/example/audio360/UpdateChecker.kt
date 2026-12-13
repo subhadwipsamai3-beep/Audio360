@@ -9,7 +9,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object UpdateChecker {
-    const val CURRENT_VERSION = "v2.2.0"
+    const val CURRENT_VERSION = "v2.2.1"
     private val API_URL = "https://api." + "github.com"
 
     private fun isNewer(latest: String, current: String): Boolean {
