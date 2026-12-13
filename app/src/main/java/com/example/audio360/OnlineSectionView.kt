@@ -11,14 +11,16 @@ import android.os.Build
 import android.text.TextUtils
 import android.view.*
 import android.widget.*
-import org.json.JSONObject
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.localization.ContentCountry
+import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.stream.StreamInfo
-import java.io.OutputStreamWriter
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.abs
@@ -32,7 +34,7 @@ class OnlineSectionView(
         val title: String,
         val author: String,
         val durationText: String,
-        val videoId: String
+        val videoUrl: String
     )
 
     private val offlineLayout: LinearLayout
@@ -66,17 +68,18 @@ class OnlineSectionView(
             if (newPipeInitialized) return
             synchronized(this) {
                 if (newPipeInitialized) return
-                NewPipe.init(object : Downloader() {
+                val downloader = object : Downloader() {
                     override fun execute(request: Request): Response {
                         val conn = (URL(request.url()).openConnection() as HttpURLConnection).apply {
                             requestMethod = request.httpMethod()
-                            connectTimeout = 10000
+                            connectTimeout = 12000
                             readTimeout = 15000
                             instanceFollowRedirects = true
                             setRequestProperty(
                                 "User-Agent",
-                                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+                                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:134.0) Gecko/20100101 Firefox/134.0"
                             )
+                            setRequestProperty("Accept-Language", "en-US,en;q=0.9")
                             for ((k, vals) in request.headers()) {
                                 if (vals.isNotEmpty()) setRequestProperty(k, vals.joinToString(","))
                             }
@@ -97,7 +100,8 @@ class OnlineSectionView(
                         }
                         return Response(code, msg, headers, body, conn.url.toString())
                     }
-                })
+                }
+                NewPipe.init(downloader, Localization("en", "IN"), ContentCountry("IN"))
                 newPipeInitialized = true
             }
         }
@@ -280,7 +284,7 @@ class OnlineSectionView(
             setTextColor(Color.WHITE); textSize = 13.5f; setTypeface(null, Typeface.BOLD); isAllCaps = false
             background = GradientDrawable().apply { setColor(Color.parseColor("#1D4ED8")); cornerRadius = 50f; setStroke(2, Color.parseColor("#38BDF8")) }
             layoutParams = LinearLayout.LayoutParams(170, 112)
-            setOnClickListener { performSmartSongSearch(etQuery.text.toString().trim()) }
+            setOnClickListener { performNewPipeSearch(etQuery.text.toString().trim()) }
         }
         searchRow.addView(etQuery); searchRow.addView(btnSearch)
 
@@ -453,9 +457,10 @@ class OnlineSectionView(
         }
     }
 
-    private fun extractVideoIdFromUrl(url: String): String {
+    private fun normalizeYouTubeUrl(rawUrl: String): String {
+        val url = rawUrl.trim()
         if (url.isEmpty()) return ""
-        return when {
+        val vid = when {
             url.contains("youtu.be/") -> url.substringAfter("youtu.be/").substringBefore("?").substringBefore("&").substringBefore("/")
             url.contains("v=") -> url.substringAfter("v=").substringBefore("&").substringBefore("#")
             url.contains("/shorts/") -> url.substringAfter("/shorts/").substringBefore("?").substringBefore("&")
@@ -463,6 +468,7 @@ class OnlineSectionView(
             url.length == 11 && !url.contains(" ") -> url
             else -> ""
         }
+        return if (vid.length == 11) "https://www.youtube." + "com/watch?v=$vid" else ""
     }
 
     fun checkNetworkAndRefresh() {
@@ -493,10 +499,9 @@ class OnlineSectionView(
         }
     }
 
-    private fun extractAudioWithNewPipe(videoId: String): Pair<OnlineTrack, String>? {
+    private fun extractAudioWithNewPipe(watchUrl: String): Pair<OnlineTrack?, String> {
         return try {
             ensureNewPipeInit()
-            val watchUrl = "https://www.youtube." + "com/watch?v=$videoId"
             val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
             val title = info.name ?: "YouTube_8D_Song"
             val author = info.uploaderName ?: "YouTube Music"
@@ -530,19 +535,19 @@ class OnlineSectionView(
 
             val directUrl = bestMp4Url.ifEmpty { fallbackUrl }
             if (directUrl.isNotEmpty()) {
-                Pair(OnlineTrack(title, author, durStr, videoId), directUrl)
+                Pair(OnlineTrack(title, author, durStr, watchUrl), directUrl)
             } else {
-                null
+                Pair(null, "No playable audio stream found")
             }
-        } catch (_: Exception) {
-            null
+        } catch (e: Exception) {
+            Pair(null, "${e.javaClass.simpleName}: ${e.message ?: "Unknown error"}")
         }
     }
 
     private fun fetchSongPreviewFromLink(rawUrl: String) {
         if (!isOnline()) { checkNetworkAndRefresh(); return }
-        val vid = extractVideoIdFromUrl(rawUrl)
-        if (vid.isEmpty()) {
+        val watchUrl = normalizeYouTubeUrl(rawUrl)
+        if (watchUrl.isEmpty()) {
             tvLinkStatus.text = "Invalid link! Paste a valid YouTube song URL."
             linkPreviewCard.visibility = View.GONE
             return
@@ -550,72 +555,60 @@ class OnlineSectionView(
         tvLinkStatus.text = "Unlocking YouTube audio (1-3s)..."
         linkPreviewCard.visibility = View.GONE
         Thread {
-            val resolved = extractAudioWithNewPipe(vid)
+            val resolved = extractAudioWithNewPipe(watchUrl)
+            val track = resolved.first
             post {
-                if (resolved != null) {
-                    fetchedLinkTrack = resolved.first
+                if (track != null) {
+                    fetchedLinkTrack = track
                     fetchedLinkAudioUrl = resolved.second
-                    tvPreviewTitle.text = resolved.first.title
-                    tvPreviewSub.text = "${resolved.first.author} • ${resolved.first.durationText}"
+                    tvPreviewTitle.text = track.title
+                    tvPreviewSub.text = "${track.author} • ${track.durationText}"
                     tvLinkStatus.text = "Song unlocked! Tap '+ Add to 8D Playlist'"
                     linkPreviewCard.visibility = View.VISIBLE
                 } else {
-                    tvLinkStatus.text = "Could not extract audio from this link. Try another."
+                    tvLinkStatus.text = resolved.second
                 }
             }
         }.start()
     }
 
-    private fun performSmartSongSearch(q: String) {
+    private fun performNewPipeSearch(q: String) {
         if (q.isEmpty()) return
         if (!isOnline()) { checkNetworkAndRefresh(); return }
         tvSearchStatus.text = "Searching '$q'..."
         Thread {
             val found = mutableListOf<OnlineTrack>()
+            var errText = ""
             try {
-                val apiUrl = "https://www.youtube." + "com/youtubei/v1/search?prettyPrint=false"
-                val payload = JSONObject().apply {
-                    put("query", q)
-                    put("context", JSONObject().apply {
-                        put("client", JSONObject().apply {
-                            put("clientName", "WEB")
-                            put("clientVersion", "2.20240501.01.00")
-                            put("hl", "en")
-                            put("gl", "IN")
-                        })
-                    })
-                }
-                val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    connectTimeout = 6500; readTimeout = 6500
-                    setRequestProperty("Content-Type", "application/json")
-                }
-                OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
-                if (conn.responseCode == 200) {
-                    val raw = conn.inputStream.bufferedReader().use { it.readText() }
-                    val blocks = raw.split("\"videoRenderer\":{")
-                    val seen = HashSet<String>()
-                    for (idx in 1 until blocks.size) {
-                        val b = blocks[idx]
-                        val vid = Regex("\"videoId\":\"([a-zA-Z0-9_-]{11})\"").find(b)?.groupValues?.get(1) ?: continue
-                        if (!seen.add(vid)) continue
-                        val titleMatch = Regex("\"title\":\\{\"runs\":\\[\\{\"text\":\"([^\"]+)\"").find(b)
-                        val title = (titleMatch?.groupValues?.get(1) ?: "YouTube Song")
-                            .replace("\\u0026", "&").replace("\\\"", "\"")
-                        val durMatch = Regex("\"lengthText\":\\{\"accessibility\":\\{.*?\\},\"simpleText\":\"([0-9:]+)\"").find(b)
-                        val durStr = durMatch?.groupValues?.get(1) ?: "YouTube"
-                        found.add(OnlineTrack(title, "YouTube", durStr, vid))
+                ensureNewPipeInit()
+                val extractor = ServiceList.YouTube.getSearchExtractor(q)
+                extractor.fetchPage()
+                val searchInfo = SearchInfo.getInfo(extractor)
+                val items = searchInfo.relatedItems ?: emptyList()
+                for (item in items) {
+                    if (item is StreamInfoItem) {
+                        val u = item.url ?: continue
+                        val t = item.name ?: "YouTube Song"
+                        val a = item.uploaderName ?: "YouTube"
+                        val d = item.duration.toInt()
+                        val durStr = if (d > 0) String.format("%02d:%02d", d / 60, d % 60) else "YouTube"
+                        found.add(OnlineTrack(t, a, durStr, u))
                         if (found.size >= 15) break
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                errText = "${e.javaClass.simpleName}: ${e.message ?: ""}"
+            }
 
             post {
                 results.clear()
                 results.addAll(found)
                 adapter.notifyDataSetChanged()
-                tvSearchStatus.text = if (found.isEmpty()) "No songs found. Try another name." else "Found ${found.size} songs (Tap '+ 8D')"
+                tvSearchStatus.text = when {
+                    found.isNotEmpty() -> "Found ${found.size} songs (Tap '+ 8D')"
+                    errText.isNotEmpty() -> errText
+                    else -> "No songs found. Try another name."
+                }
             }
         }.start()
     }
@@ -624,13 +617,14 @@ class OnlineSectionView(
         if (!isOnline()) { checkNetworkAndRefresh(); return }
         tvSearchStatus.text = "Unlocking '${track.title}'..."
         Thread {
-            val res = extractAudioWithNewPipe(track.videoId)
+            val res = extractAudioWithNewPipe(track.videoUrl)
+            val unlocked = res.first
             post {
-                if (res != null) {
+                if (unlocked != null) {
                     tvSearchStatus.text = "Downloading & converting '${track.title}'..."
                     onConvertStreamUrl(track.title, res.second)
                 } else {
-                    tvSearchStatus.text = "Could not extract audio. Try another result."
+                    tvSearchStatus.text = res.second
                 }
             }
         }.start()
