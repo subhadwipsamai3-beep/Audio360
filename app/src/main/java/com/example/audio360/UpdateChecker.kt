@@ -9,7 +9,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object UpdateChecker {
-    const val CURRENT_VERSION = "v2.2.1"
+    // ফোনে থাকা বর্তমান অ্যাপের ভার্সন (GitHub-এর নতুন রিলিজ ট্যাগের চেয়ে কম রাখবে)
+    const val CURRENT_VERSION = "v2.2.0"
+
     private val API_URL = "https://api." + "github.com"
 
     private fun isNewer(latest: String, current: String): Boolean {
@@ -32,15 +34,15 @@ object UpdateChecker {
                     requestMethod = "GET"
                     setRequestProperty("Accept", "application/vnd.github.v3+json")
                     setRequestProperty("User-Agent", "Audio360-Android-App")
-                    connectTimeout = 5000
-                    readTimeout = 5000
+                    connectTimeout = 7000
+                    readTimeout = 7000
                 }
                 if (conn.responseCode == 200) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val json = JSONObject(body)
                     val latestTag = json.optString("tag_name", CURRENT_VERSION)
                     val releaseNotes = json.optString("body", "New improvements and bug fixes available.")
-                    val releaseUrl = json.optString("html_url", "https://github.com" + "/subhadwipsamai3-beep/Audio360/releases/latest")
+                    val releaseUrl = json.optString("html_url", "https://github." + "com/subhadwipsamai3-beep/Audio360/releases/latest")
 
                     var apkDownloadUrl = releaseUrl
                     val assets = json.optJSONArray("assets")
