@@ -10,7 +10,7 @@ import java.net.URL
 
 object UpdateChecker {
     // ফোনে থাকা বর্তমান অ্যাপের ভার্সন (GitHub-এর নতুন রিলিজ ট্যাগের চেয়ে কম রাখবে)
-    const val CURRENT_VERSION = "v2.2.0"
+    const val CURRENT_VERSION = "v2.2.1"
 
     private val API_URL = "https://api." + "github.com"
 
